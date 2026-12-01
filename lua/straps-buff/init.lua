@@ -3,9 +3,11 @@ local installed = {}
 
 function M.setup(options)
   assert(options == nil or type(options) == "table", "straps-buff: setup options must be a table")
-  for key in pairs(options or {}) do
-    vim.notify("straps-buff: unknown option " .. tostring(key), vim.log.levels.WARN)
+  options = options or {}
+  for key in pairs(options) do
+    if key ~= "screenshot" then vim.notify("straps-buff: unknown option " .. tostring(key), vim.log.levels.WARN) end
   end
+  assert(options.screenshot == nil or type(options.screenshot) == "boolean", "straps-buff: screenshot must be boolean")
   local ok, api = pcall(require, "buff.api")
   assert(ok, "straps-buff: Buff API v1 is required; install the compatible Buff revision before setup")
   assert(type(api.version) == "function" and api.version() == 1 and type(api.client) == "function",
@@ -15,7 +17,15 @@ function M.setup(options)
     "straps-buff: Straps registry is required; install Straps before setup")
   assert(registry.active_scope() == nil, "straps-buff: setup must run from trusted configuration outside a Straps session")
   assert(registry.get("fn.capability"), "straps-buff: Straps setup must run before adapter setup")
-  local specs = require("straps-buff.tools").specs
+  local specs = vim.list_extend({}, require("straps-buff.tools").specs)
+  local screenshot
+  if options.screenshot then
+    screenshot = require("straps-buff.screenshot")
+    assert(api.features and api.features.screenshot == true, "straps-buff: Buff screenshot feature required")
+    local has_images, images = pcall(require, "straps.images")
+    assert(has_images and type(images.register_command) == "function", "straps-buff: Straps image command registration required")
+    specs[#specs + 1] = screenshot.spec
+  end
   for _, spec in ipairs(specs) do
     local name = "tool." .. spec.name
     local existing = registry.get(name)
@@ -24,6 +34,9 @@ function M.setup(options)
     else
       assert(not installed[name], "straps-buff: registered tool was removed: " .. name)
     end
+  end
+  if screenshot and not installed["tool.buff_screenshot"] then
+    require("straps.images").register_command("StrapsCaptureBrowser", "browser", screenshot.capture)
   end
   if not vim.tbl_contains(registry.call("fn.capability"), "browser") then
     registry.define({ name = "fn.capability", kind = "fn",
@@ -44,7 +57,7 @@ end
     if not installed[name] then
       registry.define({ name = name, kind = "tool", capability = spec.capability, doc = spec.doc,
         input_schema = spec.schema,
-        source = ('return function(input, ctx) return require("straps-buff.tools").call(%q, input, ctx) end'):format(spec.name),
+        source = spec.source or ('return function(input, ctx) return require("straps-buff.tools").call(%q, input, ctx) end'):format(spec.name),
       }, { scope = "global" })
       installed[name] = registry.get(name)
     end

@@ -1,5 +1,9 @@
 require("straps").setup({})
 local registry = require("straps.registry")
+local buff_api = require("buff.api")
+local screenshots = (buff_api.features or {}).screenshot == true
+assert(vim.env.BUFF_REQUIRE_SCREENSHOT ~= "1" or screenshots, "BUFF_REQUIRE_SCREENSHOT=1 requires Buff screenshot support")
+require("straps-buff").setup({ screenshot = screenshots })
 local session_buffer
 local sequence = 0
 local checks = {}
@@ -426,6 +430,130 @@ end
     check("reconciliation-retained-success", completed.outcome == "succeeded" and completed.effect == "completed")
     check("reconciliation-effect-once", evaluate(target, "window.reconciliationCount") == 1)
   end)
+  if screenshots then
+    it("admits a model suggestion but sends only the human-selected fixture after approval", function()
+      setup_failure_test()
+      capture_transport()
+      local straps = require("straps")
+      local state, loop = require("straps.state"), require("straps.loop")
+      local directory = vim.fn.tempname()
+      local config, key = straps.config, vim.env.ANTHROPIC_API_KEY
+      straps.setup({ session_dir = directory, provider = "anthropic", model = "claude-sonnet-4-6", gzip = false })
+      vim.env.ANTHROPIC_API_KEY = "straps-buff-test-only"
+      restorations[#restorations + 1] = function()
+        straps.config, vim.env.ANTHROPIC_API_KEY = config, key
+        vim.fn.delete(directory, "rf")
+      end
+      vim.cmd.runtime("plugin/straps.lua")
+      session_buffer = state.new_session()
+      local buf = session_buffer
+      session_buffers[#session_buffers + 1] = buf
+      vim.api.nvim_set_current_buf(buf)
+      restorations[#restorations + 1] = function() if loop.running(buf) then loop.stop(buf) end end
+      local a = start_page()
+      local b = { browser = a.browser, tab = operate("new_tab", {
+        target = { browser = a.browser }, url = fixture("destination.html"),
+      }).value.tab }
+      for _, target in ipairs({ a, b }) do target.document = operate("snapshot", { target = target }).value.document end
+      a.document = operate("snapshot", { target = { browser = a.browser, tab = a.tab } }).value.document
+      local s = require("straps-buff.session").get(buf, buff_api)
+      local raw_b = { browser = s:resolve(b.browser, "browser"), tab = s:resolve(b.tab, "tab"), document = s:resolve(b.document, "document") }
+      local captures, bytes, bodies, prompts = {}, {}, {}, {}
+      wrap(s.client, "submit", function(original)
+        return function(client, request, callback)
+          if request.action == "screenshot" then captures[#captures + 1] = request.target end
+          return original(client, request, callback)
+        end
+      end)
+      wrap(s.client, "take_screenshot", function(original)
+        return function(client, id)
+          local png = original(client, id)
+          bytes[#bytes + 1] = png
+          return png
+        end
+      end)
+      wrap(require("straps.provider_transport"), "system", function()
+        return function(_, opts, done)
+          bodies[#bodies + 1] = vim.json.decode(opts.stdin)
+          local function event(data) opts.stdout(nil, "data: " .. vim.json.encode(data) .. "\n\n") end
+          if #bodies == 1 then
+            event({ type = "content_block_start", index = 0, content_block = { type = "tool_use", id = "suggest-a", name = "buff_screenshot" } })
+            event({ type = "content_block_delta", index = 0, delta = { type = "input_json_delta", partial_json = vim.json.encode({ target = a }) } })
+            event({ type = "content_block_stop", index = 0 })
+            event({ type = "message_delta", delta = { stop_reason = "tool_use" } })
+          else
+            event({ type = "content_block_start", index = 0, content_block = { type = "text", text = "" } })
+            event({ type = "content_block_delta", index = 0, delta = { type = "text_delta", text = "Fixture response" } })
+            event({ type = "content_block_stop", index = 0 })
+            event({ type = "message_delta", delta = { stop_reason = "end_turn" } })
+          end
+          event({ type = "message_stop" })
+          local stderr = "\nSTRAPS_HTTP_STATUS:200\n"
+          if opts.stderr then opts.stderr(nil, stderr) end
+          done({ code = 0, stderr = stderr })
+          return { kill = function() end }
+        end
+      end)
+      local decision = 1
+      wrap(vim.fn, "confirm", function() return function(prompt)
+        prompts[#prompts + 1] = prompt
+        return decision
+      end end)
+      registry.grant(buf, "cap:browser")
+      registry.grant(buf, registry.tool_grant_key("buff_screenshot"))
+      state.append_text(buf, "Suggest a fixture to capture")
+      loop.start(buf)
+      assert(vim.wait(10000, function() return not loop.running(buf) end, 5), "suggestion loop deadline")
+      local suggested
+      for _, message in ipairs(bodies[2] and bodies[2].messages or {}) do
+        for _, part in ipairs(type(message.content) == "table" and message.content or {}) do
+          if part.type == "tool_result" and part.tool_use_id == "suggest-a" and not part.is_error then
+            local ok, result = pcall(vim.json.decode, part.content)
+            if ok then suggested = result.suggested end
+          end
+        end
+      end
+      check("screenshot-model-suggested-a", vim.deep_equal(suggested, a))
+      check("screenshot-suggestion-inert", #captures == 0 and #prompts == 0)
+
+      local label_a, label_b = a.tab .. " / " .. a.document, b.tab .. " / " .. b.document
+      wrap(vim.ui, "select", function() return function(items, _, choose)
+        for _, item in ipairs(items) do if item.label == label_b then return choose(item) end end
+        choose(nil)
+      end end)
+      state.add_to_trailing_user(buf, "Describe the selected fixture")
+      local function attach(review)
+        vim.cmd("StrapsCaptureBrowser")
+        assert(vim.wait(10000, function() return #prompts == review and not loop.running(buf) end, 5), "screenshot review deadline")
+        check("screenshot-consent-" .. review, prompts[review]:find("Target: " .. label_b .. "\n", 1, true)
+          and not prompts[review]:find(label_a, 1, true))
+      end
+      attach(1)
+      check("screenshot-cancel-sends-nothing", #bodies == 2)
+      decision = 2
+      attach(2)
+      check("screenshot-captured-b", #captures == 2 and vim.deep_equal(captures[1], raw_b) and vim.deep_equal(captures[2], raw_b))
+      local images = {}
+      for request, body in ipairs(bodies) do
+        for _, message in ipairs(body.messages) do
+          for _, part in ipairs(type(message.content) == "table" and message.content or {}) do
+            if part.type == "image" then images[#images + 1] = { request = request, source = part.source } end
+          end
+        end
+      end
+      check("screenshot-approval-sends-b-once", #bodies == 3 and #images == 1 and images[1].request == 3
+        and #bytes == 2 and require("straps.png").inspect(bytes[2]) and images[1].source.data == vim.base64.encode(bytes[2]))
+      local pixel = evaluate({ browser = a.browser, tab = a.tab }, ([[
+        (async () => {
+          const image = new Image(); image.src = 'data:image/png;base64,%s'; await image.decode();
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data].join(',');
+        })()
+      ]]):format(images[1].source.data))
+      check("screenshot-approved-pixel-is-b", pixel == "17,102,51,255")
+    end)
+  end
   it("runs local browser operations and exposes their observable results", function()
     require("buff").setup({ chrome = vim.env.BUFF_CHROME, headless = true, timeout = 10000 })
     require("straps-buff").setup()

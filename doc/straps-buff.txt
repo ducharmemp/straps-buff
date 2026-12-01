@@ -20,8 +20,21 @@ SETUP                                                        *straps-buff-setup*
 Configure Buff separately. From trusted configuration outside a Straps session: >lua
     require("straps-buff").setup()
 <
-Setup accepts an options table, defines no options, and warns for each unknown
-key. It checks API version 1 and the
+The published pins support the six default tools and do not support screenshots.
+To enable screenshots, install Buff with features.screenshot and Straps with
+straps.images.register_command. Set screenshot = true in trusted startup configuration
+after Straps setup and before opening a Straps session or running the model.
+The optional tool takes target.browser, target.tab and target.document. It returns only a
+suggestion, subject to Straps result guards. A browser category grant does not
+grant buff_screenshot. Take a Buff snapshot of the desired tab first; the
+picker lists only tabs with a current snapshot. From the idle Straps session
+buffer, write the prompt in one trailing user block and leave the composer
+empty. Use a non-contextual session with a PNG-capable provider. Run
+:StrapsCaptureBrowser. Select the document
+and verify its tab/document tokens at send confirmation.
+Use :StrapsAttachImage {path} for a local file. No tool captures or stores
+the suggested image. Setup warns for each unknown option.
+It checks API version 1 and the
 Straps registry, rejects collisions, and preserves unchanged registry entries
 and grants on repeat calls. Run Straps setup first. The adapter extends
 fn.capability to add the browser grantable category while preserving existing

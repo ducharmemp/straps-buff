@@ -1,4 +1,4 @@
-local straps = require("straps").setup({})
+local straps = require("straps").setup({ permission_review = "modal" })
 straps.config.session_dir = vim.fn.tempname()
 local registry = require("straps.registry")
 local state = require("straps.state")

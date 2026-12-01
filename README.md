@@ -1,6 +1,6 @@
 # straps-buff
 
-straps-buff exposes Buff through six Straps tools. Buff owns the browser and editable `browser://` buffers; Straps owns tool admission. The local adapter and Buff API prerequisite pass the Linux suites on Neovim 0.11.5 and 0.12.6, including sandboxed Chromium. Non-host runtime acceptance remains outstanding. Development dependencies use pinned upstream sources.
+straps-buff exposes Buff through six default Straps tools and an optional screenshot suggestion tool. Buff owns the browser and editable `browser://` buffers; Straps owns tool admission. The local adapter and Buff API prerequisite pass the Linux suites on Neovim 0.11.5 and 0.12.6, including sandboxed Chromium. Non-host runtime acceptance remains outstanding. Development dependencies use pinned upstream sources.
 
 ## Installation
 
@@ -15,7 +15,9 @@ Install Buff, Straps, and straps-buff as separate plugins on Neovim's runtimepat
 require("straps-buff").setup()
 ```
 
-`setup()` also accepts an options table; it defines no options and warns once per unknown key. It checks for Buff API version 1 and the Straps registry. Repeating unchanged setup preserves registry entries and grants; a conflicting tool definition raises an error. Setup neither grants permissions nor replaces guards.
+The published dependency pins above support the six default tools and do not support screenshots. To enable `buff_screenshot` and `:StrapsCaptureBrowser`, install Buff with `buff.api.features.screenshot` and Straps with `straps.images.register_command`. Call `require("straps-buff").setup({ screenshot = true })` from trusted startup configuration after Straps setup and before opening a Straps session or running the model.
+
+The tool accepts `target = { browser, tab, document }` from a current snapshot and returns a suggestion. A `browser` grant does not authorize the tool. Take a Buff snapshot of the desired tab first. Use an idle, non-contextual Straps session with a PNG-capable provider. Write the request in a single trailing user block, leave the composer empty, run `:StrapsCaptureBrowser`, and select the document. The picker lists only tabs with a current snapshot. Review the separate Straps send confirmation. Use `:StrapsAttachImage {path}` for a local file. The model's suggestion neither selects a document nor stores pixels. Setup warns once per unknown key. It checks for Buff API version 1 and the Straps registry. Repeating unchanged setup preserves registry entries and grants; a conflicting tool definition raises an error. Setup neither grants permissions nor replaces guards.
 
 `:checkhealth straps-buff` checks Buff API compatibility and tool registration without starting a browser. This plugin uses the MIT license; see LICENSE.
 
@@ -134,4 +136,4 @@ An unexpected backend disconnect advances the generation and invalidates browser
 
 Tabs and views share at most four retained lists, each at most 1 MiB after field shortening. New lists evict the caller's oldest lists when the count or byte budgets require it. A rejected list allocation preserves existing continuations. List eviction does not remove identity handles obtained from its pages. An oversized list or a row that cannot fit in one response raises an error. Expired list tokens require a new tabs/views inspection; expired identity handles require cached rediscovery or a new admitted snapshot/observation. Use `buff_release` when unrelated retained resources exhaust budgets, then obtain new tokens; release also removes operation discovery records.
 
-Screenshots, remote attachment, persistent profiles, additional browsers, cross-origin frame controls, password entry, and trusted keyboard input remain outside Buff's supported contract. See [DESIGN.md](DESIGN.md) for the implementation boundary and [CONTRIBUTING.md](CONTRIBUTING.md) for verification commands. The contracts above have Linux runtime coverage recorded in CONTRIBUTING.md; non-host acceptance remains unverified.
+Viewport screenshots require the opt-in startup setup and newer dependencies described above. Remote attachment, persistent profiles, additional browsers, cross-origin frame controls, password entry, and trusted keyboard input remain outside Buff's supported contract. See [DESIGN.md](DESIGN.md) for the implementation boundary and [CONTRIBUTING.md](CONTRIBUTING.md) for verification commands. The contracts above have Linux runtime coverage recorded in CONTRIBUTING.md; non-host acceptance remains unverified.

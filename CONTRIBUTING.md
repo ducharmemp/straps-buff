@@ -67,6 +67,26 @@ nix develop path:.#nvim-0_11 --no-write-lock-file --command bash -c 'cd .deps/bu
 
 To verify a coordinated Straps core change, set `STRAPS_ROOT` to the changed checkout after `--command`, for example `--command env STRAPS_ROOT=/absolute/path/to/straps bash -c '...'`. The shell's default points to the pinned upstream input. Run the focused setup and permission specs and both full adapter suites against the changed core.
 
+The published pins do not support screenshots. For screenshot acceptance, use local checkouts with screenshot support and require the feature in both shells (replace the two absolute paths):
+
+```sh
+for shell in path:. path:.#nvim-0_11; do
+  nix develop "$shell" --no-write-lock-file --command env \
+    STRAPS_ROOT=/absolute/path/to/straps STRAPS_BUFF_BUFF_PATH=/absolute/path/to/buff \
+    BUFF_REQUIRE_CHROME=1 BUFF_REQUIRE_SCREENSHOT=1 bash -c '
+      fail=0; count=0
+      for spec in tests/*_spec.lua; do
+        [ -f "$spec" ] || continue
+        count=$((count + 1))
+        busted "$spec" || fail=1
+      done
+      [ "$count" -gt 0 ] && [ "$fail" -eq 0 ]
+    ' || exit 1
+done
+```
+
+`BUFF_REQUIRE_SCREENSHOT=1` fails the Chromium spec if Buff does not advertise screenshot support. If it does, the spec registers screenshot support before opening a Straps session and checks the model suggestion, the human's independent `:StrapsCaptureBrowser` selection, and send confirmation against local fixture pages. The test replaces the provider transport; no request leaves the test process.
+
 ## Platform acceptance
 
 The flake declares `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin`. Evaluate every platform's package, shells, and unit checks without claiming a build or runtime result:
@@ -93,7 +113,7 @@ The direnv/devshell change passed real isolated entry tests for both shells, sta
 
 Assert observable effects, including model-origin Straps permission decisions. A direct registry call does not test tool admission. For every new assertion, invert its condition, observe failure, restore it, and rerun. Run the full suites after fixes. Report skipped tests and unavailable platforms as unverified.
 
-The adapter, session, and permissions specs print `ASSERTIONS=N`. After each restored passing run, run every assertion index from 1 through that spec's reported N with `STRAPS_BUFF_INVERT` set. Each run must fail at the selected assertion; an unrelated failure does not establish the assertion's sensitivity. For example, these commands invert assertion 1:
+The adapter, screenshot, session, and permissions specs print `ASSERTIONS=N`. After each restored passing run, run every assertion index from 1 through that spec's reported N with `STRAPS_BUFF_INVERT` set. Each run must fail at the selected assertion; an unrelated failure does not establish the assertion's sensitivity. For example, these commands invert assertion 1:
 
 ```sh
 nix develop path:. --no-write-lock-file --command env STRAPS_BUFF_INVERT=1 busted tests/adapter_spec.lua
