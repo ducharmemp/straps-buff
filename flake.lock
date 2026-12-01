@@ -3,17 +3,17 @@
     "buff": {
       "flake": false,
       "locked": {
-        "lastModified": 1794019628,
-        "narHash": "sha256-1EGBlfJnSedlu/7SSLmPC1BAT//oKpAGq3ps2sXhe6g=",
+        "lastModified": 1796165610,
+        "narHash": "sha256-ze33ludLOAs6KOpF5siLaADvgqn8e6Ev8Uj8qsZq7Sk=",
         "owner": "ducharmemp",
         "repo": "buff.nvim",
-        "rev": "45ad0cb763138be7eeb03436bd34f0add7036257",
+        "rev": "f1bdd8eb5930eade7de888ae3431eafd0ad126b7",
         "type": "github"
       },
       "original": {
         "owner": "ducharmemp",
         "repo": "buff.nvim",
-        "rev": "45ad0cb763138be7eeb03436bd34f0add7036257",
+        "rev": "f1bdd8eb5930eade7de888ae3431eafd0ad126b7",
         "type": "github"
       }
     },
