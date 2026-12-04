@@ -255,3 +255,51 @@ it("enforces byte limits and expires history", function()
   check(not pcall(s.resolve, s, token, "tab"), "expired handle accepted")
   check(s.handle_count == 0 and s.bytes == 0, "expired bytes retained")
 end)
+it("renews identity handles on use and keeps creation expiry for operations and results", function()
+  local s = new()
+  local age = sessions.limits.age
+  local function shift(token) s.items[token].created = s.items[token].created - age + 10 end
+  local identity = {}
+  local token = s:store("tab", identity, true)
+  shift(token)
+  check(s:resolve(token, "tab") == identity, "recent handle rejected")
+  shift(token)
+  check(pcall(s.resolve, s, token, "tab"), "resolved handle was not renewed")
+  s.items[token].created = vim.uv.hrtime() / 1e9 - age + 1
+  check(s:store("tab", identity, true) == token and s.items[token].created > vim.uv.hrtime() / 1e9 - 5, "re-listing did not renew handle")
+  local idle = s:store("node", {}, true)
+  s.items[idle].created = vim.uv.hrtime() / 1e9 - age - 1
+  local ok, err = pcall(s.resolve, s, idle, "node")
+  check(not ok, "idle handle survived expiry")
+  check(tostring(err):find("kind=tabs", 1, true) ~= nil, "expiry error lacks recovery step")
+  local operation_identity = {}
+  local operation = s:store("operation", operation_identity, true)
+  local created = vim.uv.hrtime() / 1e9 - 100
+  s.items[operation].created = created
+  s:resolve(operation, "operation")
+  s:store("operation", operation_identity, true)
+  check(s.items[operation].created == created, "operation token renewed")
+  local result = s:store("result", "x")
+  s.items[result].created = created
+  s:resolve(result, "result")
+  check(s.items[result].created == created, "result token renewed")
+end)
+it("renews a reservation when its operation binds", function()
+  local s = new()
+  local reservation = s:store("tab", {}, true)
+  s.items[reservation].reserved = true
+  s.items[reservation].created = vim.uv.hrtime() / 1e9 - sessions.limits.age + 1
+  local identity = {}
+  check(s:bind(reservation, identity) == reservation, "binding changed token")
+  check(s.items[reservation].created > vim.uv.hrtime() / 1e9 - 5, "bound reservation kept old creation time")
+  local existing = s:store("tab", {}, true)
+  local held = s.items[existing].value
+  s.items[existing].created = vim.uv.hrtime() / 1e9 - sessions.limits.age + 1
+  local spare = s:store("tab", {}, true)
+  s.items[spare].reserved = true
+  check(s:bind(spare, held) == existing and s.items[spare] == nil, "binding a known identity did not reuse its token")
+  check(s.items[existing].created > vim.uv.hrtime() / 1e9 - 5, "binding a known identity did not renew it")
+  local self_bound = s:store("tab", {}, true)
+  s.items[self_bound].reserved = true
+  check(s:bind(self_bound, s.items[self_bound].value) == self_bound and s.items[self_bound] ~= nil, "binding a token to its own identity removed it")
+end)

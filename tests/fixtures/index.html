@@ -6,6 +6,13 @@
 <label>Name <input id="name" value="old"></label>
 <label>Enabled <input id="enabled" type="checkbox"></label>
 <label>Choice <select id="choice"><option value="a">Alpha</option><option value="b">Beta</option></select></label>
+<form action="/pay" id="pay">
+<label>Password <input name="password" type="password" value="hunter2"></label>
+<label>Card <input name="card" autocomplete="section-a billing cc-number" value="4111111111111111"></label>
+<label>Expiry <select name="exp" autocomplete="cc-exp-month"><option value="01">01</option><option value="07" selected>07</option></select></label>
+<label>Code <input name="otp" autocomplete="one-time-code" value="123456"></label>
+<label>Shown <input name="shown" type="text" autocomplete="current-password" value="revealed-secret"></label>
+</form>
 <button id="save" type="button">Save</button>
 <output id="saved">Unsaved</output>
 <a href="destination.html">Destination</a>

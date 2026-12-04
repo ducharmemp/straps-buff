@@ -1,6 +1,6 @@
 *straps-buff.txt*  Buff browser tools for Straps
 
-straps-buff registers six tools through Buff API v1. Linux runtime suites pass on
+straps-buff registers seven tools through Buff API v1. Linux runtime suites pass on
 Neovim 0.11.5 and 0.12.6 with sandboxed Chromium; non-host runtime acceptance
 remains outstanding. README.md contains the full response contract.
 
@@ -20,7 +20,7 @@ SETUP                                                        *straps-buff-setup*
 Configure Buff separately. From trusted configuration outside a Straps session: >lua
     require("straps-buff").setup()
 <
-The published pins support the six default tools and do not support screenshots.
+The published pins support the seven default tools and do not support screenshots.
 To enable screenshots, install Buff with features.screenshot and Straps with
 straps.images.register_command. Set screenshot = true in trusted startup configuration
 after Straps setup and before opening a Straps session or running the model.
@@ -53,6 +53,9 @@ TOOLS                                                        *straps-buff-tools*
     buff_view      exec     Human browser views, help, next/previous navigation.
     buff_export    browser  Exclusive log export; mode 0600; refuses overwrite.
     buff_release   browser  Release caller resources without stopping the browser.
+    buff_page_state
+                   browser  Fixed adapter JavaScript reading URL, title, text
+                           and visible controls.
 
 An exact buff_operate grant covers start, stop, close, and discard without
 secondary prompts or browser ownership restrictions. A successful stop or view
@@ -132,6 +135,32 @@ Submission consumes the sequence even on failure. Release does not reset it.
 Omitting sequence denotes a new intentional execution; never repeat an uncertain
 execution. Neither the adapter nor Buff retries an uncertain execution.
 
+buff_evaluate also accepts delay_ms (0–60000) and poll_ms (1–120000). delay_ms
+waits before submission; cancelling during the wait returns outcome=cancelled
+without dispatch. poll_ms waits 500 ms after each attempt that succeeds with
+false, null, 0 or "", then re-submits with a new sequence. Polling stops at
+another value, at any other outcome, or when poll_ms elapses. The response adds
+attempts and poll_timed_out. Superseded attempts' operation and result tokens
+are removed. Cancelling between attempts returns outcome=cancelled and attempts.
+Each attempt must finish within Buff's CDP timeout; an attempt that exceeds it
+is unknown, installs the uncertainty barrier, and ends polling. poll_ms cannot
+be combined with sequence.
+
+buff_page_state requires target.tab and accepts delay_ms and text_limit
+(100–20000, default 2000). It consumes an evaluation sequence and returns url,
+title, text, text_truncated, groups and controls_truncated. Each group is
+{ form, fields, buttons } and lists the visible controls of one form (form is
+the action or id, or null outside forms and for forms with neither); at most
+300 visible controls are read and 2000 scanned; hidden inputs are skipped. A
+field has key (name, id or label, where label falls back to aria-label, then
+placeholder), type, label, and value. Values are omitted for password fields and for
+autocomplete one-time-code, current-password, new-password or cc-* fields,
+whose selects also lose selected marks. Selects list at most 50 options with *
+on selected values; checkboxes and radios add checked. Title, form, keys,
+values, labels, option values and button labels are limited to 60 UTF-16 code
+units, url to 2000 and text to text_limit. Cuts never split a surrogate pair,
+and unpaired surrogates become U+FFFD.
+
 buff_view requires kind = tabs/page/eval/console/network and command =
 open/help/next/previous. Opening a non-tabs view requires target.tab; other
 commands require target.view. Target permits browser/tab/document/node/view.
@@ -163,8 +192,11 @@ completed_steps;
 completion can add outcome, value, error, reconciliation. States are queued,
 running, completed. Outcomes include succeeded, failed, cancelled, rejected,
 unknown. Inspect effect and per-view reconciliation before claiming page effects.
-Evaluation value contains a result token and bytes. Above 256 KiB it retains the
-first 256 KiB, cut at a UTF-8 boundary, and adds truncated and retained_bytes.
+Evaluation value contains a result token and bytes. Untruncated results whose
+JSON text is at most 8000 bytes after escaping also include that JSON text as
+text. Operation inspections of evaluation records include the same text. Above
+256 KiB it retains the first 256 KiB, cut at a UTF-8 boundary, and adds
+truncated and retained_bytes.
 
 Adapter submission responses can differ. Cancellation after submission returns
 id, action, state=observer_detached, outcome=unresolved, effect=unresolved and
@@ -178,10 +210,12 @@ LIMITS                                                       *straps-buff-limits
 
 Responses are limited to 64 KiB after encoding. Retention allows four snapshots
 of at most 1 MiB each, 128 operation tokens, 128 results of at most 256 KiB each,
-and 4096 identity handles per session. Tokens expire 600 seconds after creation;
-reads do not renew them. Observation handles remain until unsubscribe/disposal,
-release or browser generation change. Capacity eviction can expire other tokens
-sooner. Accounted
+and 4096 identity handles per session. Browser, tab, document, node and view
+handles expire after 600 idle seconds; use as input, re-listing or rediscovery
+renews them. Operation tokens, results, snapshots and lists expire 600 seconds
+after creation; reads do not renew them. Observation handles remain until
+unsubscribe/disposal, release or browser generation change. Capacity eviction
+can expire snapshot, operation, result and list tokens sooner. Accounted
 retention budgets are 16 MiB/session and 64 MiB globally, with 128-byte identity
 charges; these are not process memory limits.
 

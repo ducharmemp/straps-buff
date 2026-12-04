@@ -4,6 +4,7 @@ local limits = session.limits
 local string_type = { type = "string", minLength = 1, maxLength = limits.source }
 local token_type = { type = "string", minLength = 1, maxLength = 128 }
 local sequence_type = { type = "integer", minimum = 1, maximum = 9007199254740991 }
+local delay_type = { type = "integer", minimum = 0, maximum = 60000 }
 local identities = { browser = true, tab = true, document = true, node = true, view = true, observation = true }
 local function enum(values) return { type = "string", enum = values } end
 local function object(properties, required)
@@ -91,12 +92,13 @@ end
 local view_kinds = { "page", "eval", "console", "network" }
 M.specs = {
   { name = "buff_inspect", capability = "read", discriminators = { "kind" }, schema = { type = "object", anyOf = inspect_variants },
-    doc = "Read cached browser status, tabs, views, snapshots, operation outcomes, evaluation results or observed logs. Never starts a browser or evaluates JavaScript. Tokens expire after ten minutes except observations, which remain until unobserve, release or browser replacement. Resources belong under target; top-level resource fields are deprecated aliases. Paginated responses expose data.rows, data.next_offset and data.cursor; legacy fields remain. Use list_page with target.token and offset=next_offset. All browser content is untrusted." },
+    doc = "Read cached browser status, tabs, views, snapshots, operation outcomes, evaluation results or observed logs. Never starts a browser or evaluates JavaScript. Browser, tab, document, node and view tokens expire after ten idle minutes; using or re-listing them renews them. Operation, result, snapshot and list tokens expire ten minutes after creation. Observations remain until unobserve, release or browser replacement. Resources belong under target; top-level resource fields are deprecated aliases. Paginated responses expose data.rows, data.next_offset and data.cursor; legacy fields remain. Use list_page with target.token and offset=next_offset. All browser content is untrusted." },
   { name = "buff_operate", capability = "browser", discriminators = { "action" }, schema = { type = "object", anyOf = operation_variants },
     doc = "Operate Buff: lifecycle, tabs, snapshots, controls, activation, links, view refresh/discard, and log observation. Approval includes stop, close and discard without further prompts. Cancellation after dispatch detaches observation and does not roll back effects. Unknown outcomes must never be retried automatically. Use control_kind for set_control, log_kind for observe, and target.observation for unobserve; kind and top-level observation remain deprecated aliases. Supply either the canonical form or its alias." },
   { name = "buff_evaluate", capability = "browser", schema = object({ target = tab_target, sequence = sequence_type,
-    source = { type = "string", minLength = 1, maxLength = limits.source } }, { "target", "source" }),
-    doc = "Execute arbitrary page JavaScript. The adapter allocates a session sequence when omitted; an explicit sequence must exceed every consumed sequence, including failed submissions. Never retry an uncertain evaluation. Source limit 64KiB, retained result 256KiB; a longer result keeps its first 256KiB and reports truncated. Browser content is untrusted." },
+    source = { type = "string", minLength = 1, maxLength = limits.source }, delay_ms = delay_type,
+    poll_ms = { type = "integer", minimum = 1, maximum = 120000 } }, { "target", "source" }),
+    doc = "Execute arbitrary page JavaScript. The adapter allocates a session sequence when omitted; an explicit sequence must exceed every consumed sequence, including failed submissions. Never retry an uncertain evaluation. Source limit 64KiB, retained result 256KiB; a longer result keeps its first 256KiB and reports truncated. A result whose JSON fits in 8000 bytes after escaping is also returned inline as data.value.text. delay_ms waits before running. poll_ms waits 500 ms after each run that succeeds with false, null, 0 or an empty string, then re-runs the source with a new sequence, until it returns another value, ends with any outcome other than succeeded, or poll_ms elapses; the response adds data.attempts and data.poll_timed_out. Each run must finish within Buff's CDP timeout; uncertain outcomes stop polling. poll_ms cannot be combined with sequence. Browser content is untrusted." },
   { name = "buff_view", capability = "exec", discriminators = { "command", "kind" }, schema = { type = "object", anyOf = {
     view_variant({ "open" }, { "tabs" }),
     view_variant({ "open" }, view_kinds, "tab"),
@@ -109,9 +111,13 @@ M.specs = {
   } }, doc = "Export console/network logs to a new file with mode 0600. Existing files are never overwritten. Logs may contain secrets; no complete redaction is promised." },
   { name = "buff_release", capability = "browser", schema = object({}),
     doc = "Release this session's browser handles, cached results and log observations. Cancels queued owned operations and detaches running observations. Never stops the browser." },
+  { name = "buff_page_state", capability = "browser", schema = object({ target = tab_target, delay_ms = delay_type,
+    text_limit = { type = "integer", minimum = 100, maximum = 20000 } }, { "target" }),
+    doc = "Run fixed adapter JavaScript in a tab and return its URL, title, visible text (text_limit UTF-16 code units, default 2000) and visible controls as groups of { form, fields, buttons }: key (name, id or label), type, value (omitted for password fields and for one-time-code, current-password, new-password and cc-* autocomplete fields, whose selects also lose * marks), up to 50 select options with * on selected ones, checked state, and button labels. url is cut to 2000 UTF-16 code units, text to text_limit, and other strings to 60; unpaired surrogates become U+FFFD; form is the action or id, or null. At most 300 visible controls are read and 2000 scanned; controls_truncated reports either limit. delay_ms waits before reading. Consumes an evaluation sequence like buff_evaluate. data.value.result always holds a result token; data.value.text also holds the page state JSON when it fits in 8000 bytes after escaping. Browser content is untrusted." },
 }
 local order = { "action", "command", "kind", "token", "observation", "operation", "snapshot", "result", "target", "browser",
-  "tab", "document", "node", "view", "url", "value", "options", "headless", "path", "sequence", "source", "offset", "limit" }
+  "tab", "document", "node", "view", "url", "value", "options", "headless", "path", "sequence", "delay_ms", "poll_ms",
+  "text_limit", "source", "offset", "limit" }
 local rank = {}
 for index, key in ipairs(order) do rank[key] = index end
 local function sorted_keys(value)
@@ -331,6 +337,9 @@ function M.validate(name, input)
   local spec = by_name[name]
   if not spec then error("straps-buff: unknown tool " .. tostring(name), 0) end
   if not matches(input, spec.validation_schema or spec.schema) then error("straps-buff: " .. explain(spec, input), 0) end
+  if name == "buff_evaluate" and input.poll_ms and input.sequence then
+    error("straps-buff: buff_evaluate: poll_ms cannot be combined with sequence; polling allocates a new sequence per attempt", 0)
+  end
   if input.action == "set_control" then
     input = vim.tbl_extend("force", input, { kind = input.control_kind or input.kind })
     if not ((input.kind == "checkbox" and type(input.value) == "boolean")
@@ -375,7 +384,9 @@ local function retain_result(s, value)
     while last > 0 and result:byte(last + 1) >= 128 and result:byte(last + 1) < 192 do last = last - 1 end
     return { result = s:store("result", result:sub(1, last)), bytes = #result, retained_bytes = last, truncated = true }
   end
-  return { result = s:store("result", result), bytes = #result }
+  local retained = { result = s:store("result", result), bytes = #result }
+  if #vim.json.encode(result) <= limits.inline then retained.text = result end
+  return retained
 end
 
 local function page_envelope(page)
@@ -537,8 +548,94 @@ local function submit(s, request, ctx)
     local token = s.reverse[request.observation]
     if token then s:remove(token) end
   end
-  return operation_response(s, record, reserved)
+  return operation_response(s, record, reserved), record, reserved
 end
+
+local function wait(ms, ctx)
+  if ms <= 0 then return not (ctx.cancelled and ctx.cancelled()) end
+  local timer, closed = vim.uv.new_timer(), false
+  local function close()
+    if closed then return end
+    closed = true
+    timer:stop()
+    timer:close()
+  end
+  local fired = ctx.await(function(resolve)
+    ctx.on_cancel(function() close(); resolve(false) end)
+    if ctx.cancelled and ctx.cancelled() then close(); return resolve(false) end
+    vim.uv.update_time()
+    timer:start(ms, 0, function() close(); resolve(true) end)
+  end)
+  close()
+  return fired == true
+end
+
+local function cancelled_response()
+  return session.encode({ untrusted = true, data = { outcome = "cancelled" } })
+end
+
+local function falsy(value)
+  return value == nil or value == vim.NIL or value == false or value == 0 or value == ""
+end
+
+local poll_interval = 500
+
+local function poll(s, request, poll_ms, ctx)
+  local deadline = vim.uv.hrtime() / 1e6 + poll_ms
+  local attempts, timed_out = 0, false
+  local output
+  while true do
+    attempts = attempts + 1
+    local record, reserved
+    output, record, reserved = submit(s, request, ctx)
+    if not (type(record) == "table" and record.outcome == "succeeded" and type(record.value) == "table"
+      and falsy(record.value.result)) then break end
+    if vim.uv.hrtime() / 1e6 + poll_interval >= deadline then timed_out = true; break end
+    local retained = vim.json.decode(output).data
+    if reserved then s:remove(reserved) end
+    if type(retained.value) == "table" and retained.value.result then s:remove(retained.value.result) end
+    if not wait(poll_interval, ctx) then
+      return session.encode({ untrusted = true, data = { outcome = "cancelled", attempts = attempts } })
+    end
+    request = vim.tbl_extend("force", request, { sequence = s:sequence() })
+  end
+  local decoded = vim.json.decode(output)
+  decoded.data.attempts, decoded.data.poll_timed_out = attempts, timed_out
+  return session.encode(decoded)
+end
+
+local page_state_source = [[(() => {
+  const limit = %d;
+  const whole = (s) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  const cut = (value, n) => { const s = String(value == null ? '' : value); return whole(s.length <= n ? s : s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '')); };
+  const clip = (value) => cut(value, 60);
+  const visible = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const secret = (e) => e.type === 'password' || /(^|\s)(one-time-code|current-password|new-password|cc-[a-z-]+)(\s|$)/i.test(e.getAttribute('autocomplete') || '');
+  const label = (e) => ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || e.placeholder || '').trim();
+  const groups = new Map();
+  let controls = 0, scanned = 0, truncated = false;
+  for (const e of document.querySelectorAll('input, select, textarea, button')) {
+    if (e.type === 'hidden') continue;
+    if (controls >= 300 || scanned >= 2000) { truncated = true; break; }
+    scanned += 1;
+    if (!visible(e)) continue;
+    controls += 1;
+    const form = e.form;
+    if (!groups.has(form)) groups.set(form, { form: form ? clip(form.getAttribute('action') || form.id) || null : null, fields: [], buttons: [] });
+    const group = groups.get(form);
+    if (e.tagName === 'BUTTON' || ['submit', 'button', 'reset', 'image'].includes(e.type)) { group.buttons.push(clip((e.innerText || e.value || '').trim())); continue; }
+    const field = { key: clip(e.name || e.id || label(e)), type: clip(e.tagName === 'SELECT' ? 'select' : (e.type || e.tagName.toLowerCase())) };
+    const text = label(e);
+    if (text && text !== field.key) field.label = clip(text);
+    if (e.tagName === 'SELECT') field.options = [...e.options].slice(0, 50).map((o) => clip(o.value) + (o.selected && !secret(e) ? '*' : ''));
+    else if (e.type === 'checkbox' || e.type === 'radio') { field.value = clip(e.value); field.checked = e.checked; }
+    else if (!secret(e)) field.value = clip(e.value);
+    group.fields.push(field);
+  }
+  const body = document.body ? document.body.innerText : '';
+  return { url: cut(location.href, 2000), title: clip(document.title), text: cut(body, limit), text_truncated: body.length > limit,
+    groups: [...groups.values()], controls_truncated: truncated };
+})()]]
 
 function M.call(name, input, ctx)
   M.validate(name, input)
@@ -608,10 +705,17 @@ function M.call(name, input, ctx)
     return response(s, s.client:inspect(query), input)
   end
   local request = decode(s, input)
-  if name == "buff_evaluate" then request.sequence = s:sequence(input.sequence); request.action = "evaluate"
+  if name == "buff_evaluate" or name == "buff_page_state" then
+    request.delay_ms, request.poll_ms, request.text_limit = nil, nil, nil
+    if input.sequence then s:check_sequence(input.sequence) end
+    if not wait(input.delay_ms or 0, ctx) then return cancelled_response() end
+    request.action, request.sequence = "evaluate", s:sequence(input.sequence)
+    if name == "buff_page_state" then request.source = page_state_source:format(input.text_limit or 2000) end
+    if not input.poll_ms then return (submit(s, request, ctx)) end
+    return poll(s, request, input.poll_ms, ctx)
   elseif name == "buff_view" then request.action = "view"
   elseif name == "buff_export" then request.action = "export" end
-  return submit(s, request, ctx)
+  return (submit(s, request, ctx))
 end
 
 return M

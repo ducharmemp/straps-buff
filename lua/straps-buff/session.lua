@@ -5,7 +5,7 @@ local total_bytes = 0
 local generation
 local limits = {
   response = 64 * 1024, snapshot = 1024 * 1024, snapshots = 4, rows = 200,
-  source = 64 * 1024, result = 256 * 1024, history = 128, age = 600,
+  source = 64 * 1024, result = 256 * 1024, inline = 8000, history = 128, age = 600,
   handles = 4096, logs = 2000, log_bytes = 2 * 1024 * 1024,
   client = 16 * 1024 * 1024, global = 64 * 1024 * 1024,
 }
@@ -69,10 +69,18 @@ function M.generation(value)
   end
 end
 
+local function renew(item)
+  if item.identity and item.kind ~= "operation" then item.created = now() end
+end
+
 function Session:store(kind, value, identity)
   assert(not self.released, "straps-buff: session released")
   M.sweep()
-  if identity and self.reverse[value] then return self.reverse[value] end
+  if identity and self.reverse[value] then
+    local existing = self.reverse[value]
+    renew(self.items[existing])
+    return existing
+  end
   local bytes = identity and 128 or kind == "result" and type(value) == "string" and #value or #encoded(value)
   local maximum = (kind == "snapshot" or kind == "list") and limits.snapshot or kind == "result" and limits.result or limits.client
   assert(bytes <= maximum, "straps-buff: " .. kind .. " exceeds retention limit")
@@ -118,24 +126,32 @@ end
 function Session:bind(token, value)
   local item = assert(self.items[token], "straps-buff: reservation expired")
   local existing = self.reverse[value]
-  if existing then self:remove(token); return existing end
+  if existing == token then item.reserved = nil; renew(item); return token end
+  if existing then self:remove(token); renew(self.items[existing]); return existing end
   self.reverse[item.value] = nil
   item.value, item.reserved = value, nil
   self.reverse[value] = token
+  renew(item)
   return token
 end
 
 function Session:resolve(token, kind)
   self:sweep()
   local item = self.items[token]
-  assert(item and item.kind == kind, "straps-buff: expired, foreign, or invalid " .. kind .. " token")
+  assert(item and item.kind == kind, "straps-buff: expired, foreign, or invalid " .. kind
+    .. " token; re-list with buff_inspect kind=tabs or take a new snapshot")
+  renew(item)
   return item.value
 end
 
-function Session:sequence(value)
-  value = value or self.last_sequence + 1
+function Session:check_sequence(value)
   assert(type(value) == "number" and value % 1 == 0 and value > self.last_sequence and value <= 9007199254740991,
     "straps-buff: sequence must be a strictly increasing safe positive integer; never retry an uncertain evaluation")
+  return value
+end
+
+function Session:sequence(value)
+  value = self:check_sequence(value or self.last_sequence + 1)
   self.last_sequence = value
   return value
 end

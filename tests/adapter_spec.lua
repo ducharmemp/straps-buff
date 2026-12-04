@@ -42,7 +42,7 @@ before_each(function()
   end, on_cancel = function(callback) context.cancel = callback end, cancelled = function() return false end }
 end)
 after_each(function() vim.api.nvim_buf_delete(buffer, { force = true }) end)
-it("registers six capabilities without redefining unchanged setup", function()
+it("registers seven capabilities without redefining unchanged setup", function()
   local plugin = require("straps-buff")
   plugin.setup()
   local versions = {}
@@ -145,7 +145,7 @@ it("release affects only the caller and never creates a browser client", functio
 end)
 it("declares browser capability for effectful tools and read for inspection", function()
   local expected = { buff_inspect = "read", buff_operate = "browser", buff_evaluate = "browser", buff_view = "exec",
-    buff_export = "browser", buff_release = "browser" }
+    buff_export = "browser", buff_release = "browser", buff_page_state = "browser" }
   for _, spec in ipairs(tools.specs) do check(spec.capability == expected[spec.name], "capability " .. spec.name) end
 end)
 it("names the failing field and the selected variant in validation errors", function()
@@ -191,7 +191,8 @@ it("generates per-variant field lists in tool descriptions", function()
     buff_inspect = "kind=snapshot: tab;",
     buff_view = "command=open kind=page|eval|console|network: target.tab [",
     buff_export = "observation path | target.observation path | target.view path [target.browser]",
-    buff_evaluate = "target.tab source [target.browser sequence]",
+    buff_evaluate = "target.tab source [target.browser sequence delay_ms poll_ms]",
+    buff_page_state = "target.tab [target.browser delay_ms text_limit]",
   }) do
     check(docs[name]:find(fragment, 1, true) ~= nil, name .. " description lacks " .. fragment)
   end
@@ -212,6 +213,27 @@ it("retains the first 256KiB of an oversized evaluation result and marks it trun
   check(value.retained_bytes == sessions.limits.result - 1, "retained byte count did not stop before the split character")
   local retained = s:resolve(value.result, "result")
   check(#retained == sessions.limits.result - 1 and retained == vim.json.encode(text):sub(1, sessions.limits.result - 1), "prefix not retained")
+  check(value.text == nil, "truncated result returned inline")
+end)
+it("returns small evaluation results inline and keeps escaped-large results behind the token", function()
+  local data = invoke("buff_inspect", { kind = "status" }).data
+  local s = sessions.get(buffer, require("buff.api"))
+  local small = invoke("buff_evaluate", { target = { tab = data.tab }, source = "x" }).data
+  check(small.value.text == '"ok"', "small result not inline")
+  check(small.value.result ~= nil and s:resolve(small.value.result, "result") == '"ok"', "inline result lost its token")
+  local quoted = string.rep('"', 3000)
+  s.client.submit = function(_, request, callback)
+    callback({ id = {}, action = request.action, state = "completed", outcome = "succeeded", value = { result = quoted } })
+    return { id = {}, cancel_observation = function() end }
+  end
+  local escaped = invoke("buff_evaluate", { target = { tab = data.tab }, source = "x" }).data
+  check(#vim.json.encode(quoted) <= sessions.limits.inline and escaped.value.text == nil, "result inlined past its escaped size")
+  check(s:resolve(escaped.value.result, "result") == vim.json.encode(quoted), "escaped result not retained")
+  local record = { id = {}, action = "evaluate", state = "completed", outcome = "succeeded", value = { result = 5 } }
+  s.client.operation = function() return record end
+  local operation = s:store("operation", record.id, true)
+  local inspected = invoke("buff_inspect", { kind = "operation", target = { operation = operation } }).data
+  check(inspected.value.text == "5", "operation inspection lacks inline text")
 end)
 it("notifies the human when stop or discard_view succeeds", function()
   local notices = {}
@@ -847,6 +869,150 @@ it("exposes uniform retained page data while preserving legacy fields", function
     check(page.data.rows[1] == "ab" and page.text == "ab", "result rows changed")
     check(page.data.cursor == 3 and page.data.next_offset == 3, "result continuation changed")
   end
+end)
+local function begin_async(name, input)
+  local call = { cancels = {}, finished = false, cancelled = false }
+  local thread
+  local async = { bufnr = buffer, cancelled = function() return call.cancelled end,
+    on_cancel = function(fn) if call.cancelled then fn() else call.cancels[#call.cancels + 1] = fn end end,
+    await = function(start)
+      local resolved = false
+      start(function(...)
+        if resolved then return end
+        resolved = true
+        local values = { ... }
+        vim.schedule(function() coroutine.resume(thread, unpack(values)) end)
+      end)
+      local value = coroutine.yield()
+      call.cancels = {}
+      return value
+    end }
+  thread = coroutine.create(function()
+    call.ok, call.result = pcall(tools.call, name, input, async)
+    call.finished = true
+  end)
+  call.cancel = function()
+    call.cancelled = true
+    for _, fn in ipairs(call.cancels) do fn() end
+  end
+  coroutine.resume(thread)
+  call.wait = function()
+    assert(vim.wait(10000, function() return call.finished end, 5), "async tool deadline")
+    assert(call.ok, call.result)
+    return vim.json.decode(call.result)
+  end
+  return call
+end
+local function scripted_evaluations(values)
+  local s = sessions.get(buffer, require("buff.api"))
+  local submitted = {}
+  s.client.submit = function(_, request, callback)
+    submitted[#submitted + 1] = vim.deepcopy(request)
+    local value = values[math.min(#submitted, #values)]
+    local id = {}
+    if type(value) == "table" then callback(vim.tbl_extend("force", { id = id, action = "evaluate", state = "completed" }, value))
+    else callback({ id = id, action = "evaluate", state = "completed", outcome = "succeeded", value = { result = value } }) end
+    return { id = id, cancel_observation = function() end }
+  end
+  return s, submitted
+end
+it("waits delay_ms before dispatch and dispatches nothing when cancelled during the delay", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local _, submitted = scripted_evaluations({ 1 })
+  local started = vim.uv.hrtime()
+  local call = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", delay_ms = 150 })
+  check(#submitted == 0, "delay dispatched immediately")
+  local data = call.wait().data
+  local elapsed = (vim.uv.hrtime() - started) / 1e6
+  check(elapsed >= 140 and #submitted == 1, "delay not respected before dispatch: " .. elapsed .. "ms, " .. #submitted .. " submissions")
+  check(data.value.text == "1", "delayed evaluation result changed")
+  check(submitted[1].delay_ms == nil and submitted[1].poll_ms == nil and submitted[1].text_limit == nil, "adapter fields sent to Buff")
+  local cancelled = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", delay_ms = 5000 })
+  check(#cancelled.cancels == 1, "delay did not register a cancel handler")
+  cancelled.cancel()
+  local result = cancelled.wait().data
+  check(result.outcome == "cancelled" and #submitted == 1, "cancelled delay dispatched")
+end)
+it("polls with fresh sequences until a truthy value, a failure, or the deadline", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local s, submitted = scripted_evaluations({ false, vim.NIL, 0, "", "ready" })
+  local data = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 10000 }).wait().data
+  check(data.attempts == 5 and data.value.text == '"ready"', "poll did not stop at the first truthy value")
+  check(data.poll_timed_out == false, "successful poll reported time-out")
+  local sequences = {}
+  for index, request in ipairs(submitted) do sequences[index] = request.sequence end
+  check(vim.deep_equal(sequences, { 1, 2, 3, 4, 5 }), "poll reused or skipped sequences: " .. vim.inspect(sequences))
+  local retained = 0
+  for _, item in pairs(s.items) do if item.kind == "result" then retained = retained + 1 end end
+  check(retained == 1, "intermediate poll results retained")
+  local _, failing = scripted_evaluations({ false, { outcome = "unknown", effect = "unknown", error = { code = "deadline" } }, "late" })
+  local failed = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 10000 }).wait().data
+  check(failed.attempts == 2 and failed.outcome == "unknown" and #failing == 2, "poll continued after an uncertain outcome")
+  local _, slow = scripted_evaluations({ false })
+  local timed = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 1200 }).wait().data
+  check(timed.poll_timed_out == true and timed.attempts == #slow and #slow >= 2 and #slow <= 4, "poll deadline not enforced")
+end)
+it("keeps earlier operation tokens through a long poll and stops polling on cancel", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local s = sessions.get(buffer, require("buff.api"))
+  local earlier = s:store("operation", {}, true)
+  for _ = 1, 126 do s:store("operation", {}, true) end
+  local _, submitted = scripted_evaluations({ false, false, false, "done" })
+  begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 10000 }).wait()
+  check(s.items[earlier] ~= nil, "poll attempts evicted an earlier operation token")
+  local _, waiting = scripted_evaluations({ false })
+  local call = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 60000 })
+  assert(vim.wait(2000, function() return #waiting == 1 and #call.cancels == 1 end, 5), "poll did not wait between attempts")
+  call.cancel()
+  local data = call.wait().data
+  vim.wait(700)
+  check(data.outcome == "cancelled" and data.attempts == 1 and #waiting == 1, "cancel during poll wait resubmitted")
+  check(#submitted == 4, "poll submitted extra attempts")
+end)
+it("stops on cancellation before the wait and on a detached poll attempt", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local _, submitted = scripted_evaluations({ 1 })
+  local ctx = { bufnr = buffer, cancelled = function() return true end,
+    on_cancel = function(fn) fn() end, await = function(start) local v; start(function(x) v = x end); return v end }
+  local zero = vim.json.decode(tools.call("buff_evaluate", { target = { tab = tab }, source = "x" , delay_ms = 0 }, ctx)).data
+  local delayed = vim.json.decode(tools.call("buff_evaluate", { target = { tab = tab }, source = "x", delay_ms = 50 }, ctx)).data
+  check(zero.outcome == "cancelled" and delayed.outcome == "cancelled" and #submitted == 0, "cancelled run dispatched")
+  local _, detached = scripted_evaluations({ false, { state = "observer_detached", outcome = "unresolved", effect = "unresolved", observer_detached = true } })
+  local data = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", poll_ms = 10000 }).wait().data
+  check(data.attempts == 2 and data.outcome == "unresolved" and #detached == 2, "poll continued after a detached attempt")
+  local s = sessions.get(buffer, require("buff.api"))
+  local high = s.last_sequence
+  local _, stale = scripted_evaluations({ 1 })
+  local started = vim.uv.hrtime()
+  local stale_call = begin_async("buff_evaluate", { target = { tab = tab }, source = "x", delay_ms = 5000, sequence = high })
+  assert(vim.wait(6000, function() return stale_call.finished end, 5), "stale call deadline")
+  check(not stale_call.ok and tostring(stale_call.result):find("strictly increasing", 1, true) ~= nil
+    and (vim.uv.hrtime() - started) / 1e6 < 1000 and #stale == 0, "stale sequence waited for its delay")
+end)
+it("inlines a result at exactly the escaped byte limit and not one byte past it", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local exact = string.rep("a", sessions.limits.inline - 6)
+  local past = string.rep("a", sessions.limits.inline - 5)
+  scripted_evaluations({ exact, past })
+  local first = invoke("buff_evaluate", { target = { tab = tab }, source = "x" }).data.value
+  local second = invoke("buff_evaluate", { target = { tab = tab }, source = "x" }).data.value
+  check(#vim.json.encode(vim.json.encode(exact)) == sessions.limits.inline and first.text == vim.json.encode(exact), "result at the limit not inline")
+  check(second.text == nil, "result past the limit inline")
+end)
+it("rejects poll_ms combined with an explicit sequence before dispatch", function()
+  local ok, err = pcall(tools.validate, "buff_evaluate", { target = { tab = "t" }, source = "x", poll_ms = 10, sequence = 3 })
+  check(not ok and err == "straps-buff: buff_evaluate: poll_ms cannot be combined with sequence; polling allocates a new sequence per attempt",
+    "poll and sequence accepted: " .. tostring(err))
+end)
+it("reads page state through a fixed adapter evaluation with a sequence", function()
+  local tab = invoke("buff_inspect", { kind = "status" }).data.tab
+  local _, submitted = scripted_evaluations({ { outcome = "succeeded", value = { result = { url = "u", title = "t", text = "body", groups = {} } } } })
+  local data = begin_async("buff_page_state", { target = { tab = tab }, text_limit = 150, delay_ms = 1 }).wait().data
+  check(#submitted == 1 and submitted[1].action == "evaluate" and submitted[1].sequence == 1, "page state did not submit a sequenced evaluation")
+  check(submitted[1].source:find("const limit = 150;", 1, true) ~= nil, "text_limit not applied to the fixed source")
+  check(submitted[1].text_limit == nil and submitted[1].delay_ms == nil, "page state fields sent to Buff")
+  check(vim.json.decode(data.value.text).title == "t", "page state not returned inline")
+  check(not pcall(tools.validate, "buff_page_state", { target = { tab = tab }, source = "alert(1)" }), "page state accepted caller source")
 end)
 it("reports incompatible dependencies and registry collisions", function()
   local plugin = require("straps-buff")

@@ -109,6 +109,8 @@ The dependency-fetch change fetched Buff `45ad0cb763138be7eeb03436bd34f0add70362
 
 The direnv/devshell change passed real isolated entry tests for both shells, standard direnv loading and missing-dependency repair, and failure tests proving that neither shell nor direnv commands run after preparation failure. The ensure fixture passed all 24 selected assertion inversions; the fetch fixture passed all 23. Host flake checks and the package build passed. Both root suites passed; one baseline run reported the existing Chromium cleanup assertion error before a full rerun passed. Its cause remains unverified. The working checkout's `.envrc` was not authorized during these tests.
 
+On 2026-12-04, the idle-expiry, inline-result, `delay_ms`/`poll_ms`, and `buff_page_state` change passed all seven root specs in separate processes on an `aarch64-darwin` host, on Neovim 0.12.6 and 0.11.5, with `BUFF_CHROME` set to Google Chrome 158.0.8127.108 and its sandbox enabled. Every new assertion in the adapter, session, and permissions specs failed under `STRAPS_BUFF_INVERT`, and every new Chromium check failed under `BUFF_COUNTERFACTUAL`, before restored passing runs. Reverting each page-state fix (autocomplete token matching, revealed-password detection, surrogate handling) failed its Chromium check. The fetched Buff suite, package checks, and package build were not run for this change.
+
 ## Change acceptance
 
 Assert observable effects, including model-origin Straps permission decisions. A direct registry call does not test tool admission. For every new assertion, invert its condition, observe failure, restore it, and rerun. Run the full suites after fixes. Report skipped tests and unavailable platforms as unverified.

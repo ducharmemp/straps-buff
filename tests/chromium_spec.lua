@@ -130,7 +130,7 @@ local function evaluate(target, source)
   sequence = sequence + 1
   local result = invoke("buff_evaluate", { target = target, source = source, sequence = sequence }).data
   if result.outcome ~= "succeeded" then error("evaluate: " .. vim.inspect(result)) end
-  return vim.json.decode(inspect({ kind = "result", result = result.value.result }).text)
+  return vim.json.decode(result.value.text or inspect({ kind = "result", result = result.value.result }).text)
 end
 
 local function fixture(name)
@@ -332,6 +332,59 @@ end
     check("oversized-snapshot-cached-metadata", cached.truncated == true and cached.bytes == snapshot.bytes and cached.limit == snapshot.limit)
     local retained = inspect({ kind = "page", snapshot = snapshot.token })
     check("oversized-snapshot-retained-metadata", retained.truncated == true and retained.bytes == snapshot.bytes and retained.limit == snapshot.limit)
+  end)
+
+  it("returns inline results, polls for delayed page values, and reads page state from real Chromium", function()
+    setup_failure_test()
+    capture_transport()
+    local target = start_page()
+    sequence = sequence + 1
+    local small = invoke("buff_evaluate", { target = target, sequence = sequence, source = "document.title" }).data
+    check("inline-result-real", small.value.text == '"Adapter fixture"')
+    sequence = sequence + 1
+    local large = invoke("buff_evaluate", { target = target, sequence = sequence, source = "'x'.repeat(9000)" }).data
+    check("inline-result-large-uses-token", large.value.text == nil and large.value.bytes == 9002)
+    evaluate(target, "setTimeout(() => { window.readyLater = 'ready' }, 1200); true")
+    local polled = invoke("buff_evaluate", { target = target, source = "window.readyLater || null", poll_ms = 10000 }).data
+    sequence = sequence + polled.attempts
+    check("poll-real-waits-for-value", polled.value.text == '"ready"' and polled.attempts >= 2 and polled.poll_timed_out == false)
+    local state = invoke("buff_page_state", { target = target, text_limit = 100 }).data
+    sequence = sequence + 1
+    local page = vim.json.decode(state.value.text)
+    check("page-state-real-url-title", page.url == fixture("index.html") and page.title == "Adapter fixture")
+    check("page-state-real-text", page.text:find("Adapter fixture", 1, true) == 1)
+    local fields = {}
+    for _, group in ipairs(page.groups) do
+      for _, field in ipairs(group.fields) do fields[field.key] = field end
+    end
+    check("page-state-real-text-field", fields.name and fields.name.type == "text" and fields.name.value == "old")
+    check("page-state-real-checkbox", fields.enabled and fields.enabled.checked == false)
+    check("page-state-real-select", fields.choice and vim.deep_equal(fields.choice.options, { "a*", "b" }))
+    check("page-state-real-button", page.groups[1].form == vim.NIL and page.groups[1].buttons[1] == "Save")
+    evaluate(target, "document.querySelector('h1').textContent = 'A\\u{1F600}B'; document.querySelector('#name').value = 'x'.repeat(59) + '\\u{1F600}'; true")
+    local split = invoke("buff_page_state", { target = target, text_limit = 100 }).data
+    sequence = sequence + 1
+    check("page-state-real-surrogate-safe", split.outcome == "succeeded" and inspect({ kind = "status" }).state == "running")
+    local cut = vim.json.decode(invoke("buff_page_state", { target = target, text_limit = 100 }).data.value.text)
+    sequence = sequence + 1
+    local named
+    for _, group in ipairs(cut.groups) do for _, field in ipairs(group.fields) do if field.key == "name" then named = field end end end
+    check("page-state-real-surrogate-dropped", named and named.value == string.rep("x", 59))
+    evaluate(target, "document.title = 'T\\uD800'; document.querySelector('#name').setAttribute('name', 'k\\uDC00\\uDC00'); true")
+    local lone = invoke("buff_page_state", { target = target, text_limit = 100 }).data
+    sequence = sequence + 1
+    check("page-state-real-lone-surrogate-safe", lone.outcome == "succeeded" and inspect({ kind = "status" }).state == "running"
+      and vim.json.decode(lone.value.text).title == "T\239\191\189")
+    local pay
+    for _, group in ipairs(page.groups) do if group.form == "/pay" then pay = group end end
+    check("page-state-real-form-group", pay ~= nil and #pay.fields == 5)
+    check("page-state-real-password-omitted", fields.password and fields.password.type == "password" and fields.password.value == nil)
+    check("page-state-real-card-omitted", fields.card and fields.card.value == nil)
+    check("page-state-real-secret-select-unmarked", fields.exp and vim.deep_equal(fields.exp.options, { "01", "07" }))
+    check("page-state-real-otp-omitted", fields.otp and fields.otp.value == nil)
+    check("page-state-real-revealed-password-omitted", fields.shown and fields.shown.type == "text" and fields.shown.value == nil)
+    check("page-state-real-no-secret-text", not state.value.text:find("hunter2", 1, true) and not state.value.text:find("4111", 1, true)
+      and not state.value.text:find("123456", 1, true) and not state.value.text:find("revealed-secret", 1, true))
   end)
 
   it("retains a real evaluation timeout and blocks retries until stop start recovery", function()
