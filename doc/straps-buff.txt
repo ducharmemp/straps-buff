@@ -8,7 +8,7 @@ remains outstanding. README.md contains the full response contract.
 DEPENDENCIES                                            *straps-buff-dependencies*
 
 Requires Neovim 0.11 or 0.12, Straps, sandboxed Chromium/Chrome, and Buff API v1.
-Buff revision 45ad0cb763138be7eeb03436bd34f0add7036257 provides API v1.
+Buff revision f1bdd8eb5930eade7de888ae3431eafd0ad126b7 provides API v1.
 Fetch https://github.com/ducharmemp/buff.nvim and
 https://github.com/ducharmemp/straps at the flake's pinned revisions for tests.
 Straps development revision is
@@ -23,11 +23,13 @@ Configure Buff separately. From trusted configuration outside a Straps session: 
 <
 The published pins support the nine default tools but not screenshots,
 buff_read, waits, form submission, select-by-label, document-order rendering,
-user-gesture activation, rich-text and text-combobox kinds, or refusal codes.
-buff_page and buff_act report a missing wait feature, and buff_act a missing
-submit feature, when a request needs it. Without document_order, buff_page
-lists rows in Chromium's array order (controls before most text) and says
-nothing; a click on a target=_blank link opens no tab.
+user-gesture activation, rich-text and text-combobox kinds, refusal codes, or
+dialog answering. buff_page and buff_act report a missing wait feature, and
+buff_act a missing submit feature, when a request needs it. Without
+document_order, buff_page lists rows in Chromium's array order (controls
+before most text) and says nothing. Without user-gesture activation, a click
+on a target=_blank link opens no tab. Without dialog answering, a page dialog
+holds the next operation until its deadline.
 To enable screenshots, install Buff with features.screenshot and Straps with
 straps.images.register_command. Set screenshot = true in trusted startup configuration
 after Straps setup and before opening a Straps session or running the model.
@@ -74,54 +76,115 @@ The browser is shared, so an admitted stop affects other sessions.
 COMPACT DRIVING                                            *straps-buff-compact*
 
 buff_goto, buff_page, buff_act and buff_read return plain text. Each page or
-text body starts with an [untrusted page] or [untrusted text] header holding
-the tab token, URL and title; ok, failed, note and navigated lines can precede
-it. Page strings are double-quoted; names are trimmed. Quotes, backslashes,
-control characters, U+2028/U+2029, bidirectional controls, U+FEFF, zero-width
-and other invisible characters, prepended concatenation marks, variation
-selectors and tag characters are escaped, and invalid UTF-8 becomes U+FFFD, so
-page text cannot forge output lines. Actionable rows carry [eN] refs; a row
-keeps its ref across consecutive snapshots of the same document, and numbering
-continues across documents, tabs and buff_release for the session, so old refs
-and refs from another tab fail. A new element takes a removed one's ref only
-when all removed and added rows print alike, in order, after the same rows,
-and the previous state was not cut. Frames show as frame lines without their
-content. With Buff features.document_order, a table cell that holds a non-text
-row prints only its contents, a table row that does prints as a bare row line,
-and a cell whose name equals its text prints as one cell line. Before the
-first successful step of a call, disabled or read-only rows refuse edits;
-check on a radio button, follow on a row without a URL, and follow on a
-javascript: link or on a scheme other than http(s) that differs from the
-page's, are refused before any browser call. buff_act runs one action or up to
-20 steps, stops at the first step that does not succeed, skips wait after a
-failure, and returns +/-/~ lines since the previous page, "no visible change",
-"no line matches find or interactive", "navigated" and the new page, or the
-page after "rows reordered", or after "most rows changed" when the whole page
-fits in limit and is shorter than the diff (a cancellation returns at once,
-without a page; so does a cancelled buff_page wait); find (ASCII
-case-insensitive, matched against the escaped line) and interactive filter
-diff lines. Steps after a navigation act on the old page, so put a navigating
-click or submit last. A diff header omits an unchanged URL and title. Rows
-marked "not fillable" refuse fill. Use click for radio buttons. Refusal lines
-name the next call, such as buff_evaluate or asking the user. Unknown outcomes
-of effectful steps say "do not retry" and name the operation token. A
-snapshot, step, read or goto on a tab that closed names the open tabs to pass.
-Without Buff features.submit, a call with a submit step fails before any step
-runs.
-buff_page wait = { text, gone, url, timeout, settle } waits in Buff for
-rendered text, URL and a parsed document (timeout 100-30000 ms; settle pauses
-before the first check, for suggestions that appear after a fill). buff_goto
-refuses javascript: URLs before any browser call and notes an empty page,
-which buff_page with wait.settle can read once script renders it. buff_read
-pages text by byte offset.
-README.md lists every field, default and bound.
+text body starts with an [untrusted page] or [untrusted text] header holding the
+tab token, URL and title; ok, failed, note and navigated lines can precede it.
+Page strings are double-quoted; names are trimmed. Quotes, backslashes, control
+characters, U+2028/U+2029, bidirectional controls, U+FEFF, zero-width and other
+invisible characters, prepended concatenation marks, variation selectors and tag
+characters are escaped, and invalid UTF-8 becomes U+FFFD, so page text cannot
+forge output lines. Actionable rows carry [eN] refs; a row keeps its ref across
+consecutive snapshots of the same document, and numbering continues across
+documents, tabs and buff_release for the session, so old refs and refs from
+another tab fail. A new element takes a removed one's ref only when all removed
+and added rows print alike, in order, after the same rows, and the previous
+state was not cut. Frames show as frame lines without their content. Tables
+without header markup print row and cell lines too. With Buff
+features.document_order, a table row, cell or header cell that holds a non-text
+row prints as a bare line of its role followed by its contents (a bare cell line
+followed by a row line is an empty cell or holds a nested table); an empty cell
+prints as a bare line of its role in a row with other content, an unnamed row
+with no content is dropped, and a cell whose name matches its text prints as one
+cell line (a match over 160 bytes prints a bare cell line before the text).
+Before the first successful step of a call, disabled or read-only rows refuse
+edits; check on a radio button, follow on a row without a URL, and follow on a
+javascript: link or on a scheme other than http(s) that differs from the page's,
+are refused before any browser call. buff_act runs one action or up to 20 steps,
+stops at the first step that does not succeed, skips wait after a failure, and
+returns +/-/~ lines since the previous page, "no visible change", "no line
+matches find or interactive", "navigated" and the new page, or the page after
+"rows reordered", or after "most rows changed" when the whole page fits in limit
+and is shorter than the diff (a cancellation returns at once, without a page; so
+does a cancelled buff_page wait); find (ASCII case-insensitive, matched against
+the escaped line) and interactive filter diff lines. Steps after a navigation
+act on the old page, so put a navigating click or submit last. A diff header
+omits an unchanged URL and title. Rows marked "not fillable" refuse fill. Use
+click for radio buttons. Refusal lines name the next call, such as buff_evaluate
+or asking the user; quoted failure text comes from Buff, the page or the
+adapter, and with Buff features.refusal_codes, page script errors print as page
+script threw "...". Unknown outcomes of effectful steps say "do not retry" and
+name the operation token. While Buff reports the browser running, a snapshot,
+step, wait, read or goto on a tab that closed names the open tabs to pass, or
+says to list tabs with buff_inspect kind=tabs when no handle is free; while Buff
+reports it stopped, such a failure says to call buff_goto. Without Buff
+features.submit, a call with a submit step fails before any step runs. buff_goto
+and buff_act first, and buff_page after its wait, note tabs that opened since
+the previous such check, other than tabs a click note, a browser start,
+buff_goto's own tab or the tab buff_page shows already accounted for, without
+naming an opener; buff_read, an offset page and a call refused before its steps
+or navigation start do not check. buff_page wait = { text, gone, url, timeout,
+settle } waits in Buff for rendered text, URL and a parsed document (timeout
+100-30000 ms; settle pauses before the first check, for suggestions that appear
+after a fill). buff_goto refuses javascript: URLs before any browser call. With
+Buff features.wait, buff_goto, and buff_page after no wait or a successful wait
+without wait.text, wait.gone or wait.url, note an empty page, which buff_page
+with wait.settle (longer after a settle) can read once script renders it; after
+a 5000 ms settle the note says to ask the user, because no tool here reads a
+blank or canvas page. buff_read pages text by byte offset; with find (regex=true
+for a Vim regex, context for 0-3 nonblank lines around) it prints only matching
+lines, each as @BYTE "line", with context lines indented and lines of only
+spaces or invisible characters left out, -- N skipped between lines that have
+nonblank lines between them, and up to three windows per long line, and a
+printed @BYTE passed as offset reads from there. find matches the raw text of
+one line, not the escaped output; a literal find also matches a tab or no-break
+space for a space and curly quotes for straight ones. A regex find is magic,
+runs on one whole line at a time and refuses back-references, counted
+repetition, more than eight quantifiers, ~ and editor-state atoms. The search
+runs searchpos() on each line alone in one reused scratch buffer, with a timeout
+set by a 2 s deadline, and prints next: with the offset to continue from when
+text is left. A line that had at least 1 s and did not finish is skipped with a
+note; a line started with less stops the search before it. A miss on text Buff
+cut at 262144 bytes says so and points to buff_page find and buff_evaluate, and
+a buff_goto, buff_page or buff_act find miss on that tab names the cut and
+buff_evaluate while the session keeps that read text (one read text, replaced
+by a later read and removed after 600 s) and the tab is still at the URL it was
+read at; the search runs
+with Neovim's default cpoptions; any other miss with the default scope suggests
+scope=body. With Buff features.dialogs, each drive call first notes the page
+dialogs and file choosers Buff answered since the previous call, the current
+tab's first, naming another tab's or saying it closed (alerts and leave-page
+prompts accepted, confirm and prompt dismissed unless the page closed the dialog
+with another answer, as a person can in a headed browser; after a dismissed
+confirm or prompt a note says the guarded action did not happen, even when that
+dialog was not printed; at most five). After a buff_act call that opened,
+navigated or closed another tab, changed the acting tab's URL or title in the
+page captured after it (unless result=none), or whose default diff shows a
+change, the next identical call is not a repeat for Straps stall detection, up
+to 20 times per identical input in a session, when Straps provides forget_call.
+A leave-page note means the page's unsaved input is gone. buff_operate does not
+report dialogs; the next drive call notes them. A file input prints as a button,
+and Buff blocks file choosers on tabs it acts on. In a headed browser a page's
+print() holds that tab until a person closes the preview. A dialog Buff could
+not answer is noted as left open, and dialogs that Buff's log dropped are
+counted as unknown. With Buff features.wait, and when the tab logged no dialog
+during the call, a last-step click on a button that changed nothing gets a note
+that the form may be invalid or sent with no visible response, and a last-step
+submit that changed nothing gets a note that a page script may have stopped it;
+ask the user before submitting again. When a met wait condition leaves the page
+unchanged under those conditions, a note says the condition may have held before
+the action instead. A click or submit that navigates another open tab notes that
+tab's token and new URL (fragment changes do not count), and closed tabs are
+counted. Rows hidden behind a modal keep their refs when they return; a tab
+remembers every ref on screen and older refs up to 1000 in all. README.md lists
+every field, default and bound.
 
 ARGUMENTS                                                *straps-buff-arguments*
 
 Inputs are objects; unknown properties fail validation. Tokens are session-scoped
 strings of 1–128 bytes obtained from responses. Other nonempty strings have a
 65536-byte limit unless stated otherwise: find, wait.text, wait.gone and
-wait.url take 4096 bytes, buff_goto url 8192 bytes, and ref 2–16 bytes.
+wait.url take 4096 bytes, buff_read find 200 characters, buff_goto url 8192
+bytes, and ref 2–16 bytes. A call that needs the current tab after the browser
+stopped fails and says to call buff_goto.
 Scalar text/select control values accept 0–65536 bytes.
 
 buff_inspect requires kind:
@@ -239,7 +302,8 @@ each at most 1 MiB minus 4 KiB; larger pages keep the first rows that fit and
 report "truncated kept=N of M". One retained page listing and one retained
 text per session, each at most 1 MiB. Compact output is capped at 32 KiB or
 Straps' max_tool_result_bytes minus 1 KiB, whichever is smaller, and at least
-1 KiB.
+1 KiB; dialog notes come on top and print fewer to fit max_tool_result_bytes,
+though the count line and dismissed-confirm note always print.
 
 JSON tool responses are limited to 64 KiB after encoding. Retention allows four
 snapshots of at most 1 MiB each, 128 operation tokens, 128 results of at most

@@ -223,8 +223,11 @@ function M.get(bufnr, api)
   local previous = sessions[bufnr]
   local last_sequence = previous and previous.last_sequence or 0
   serial = serial + 1
-  local self = setmetatable({ prefix = "b" .. serial, items = {}, reverse = {}, bytes = 0,
+  local self = setmetatable({ prefix = "b" .. serial, items = {}, reverse = {}, forgotten = {}, bytes = 0,
     next_token = 0, handle_count = 0, last_sequence = last_sequence, generation = generation, drive_refs = previous and previous.drive_refs,
+    seen_tabs = previous and previous.seen_tabs,
+    dialog_mark = previous and previous.dialog_mark,
+    tabs_unlisted = previous and previous.tabs_unlisted,
     client = api.client({ name = "straps:" .. bufnr, interaction = "noninteractive" }),
   }, Session)
   self.unsubscribe = self.client:on_observation_disposed(M.dispose_observation)

@@ -60,9 +60,9 @@
           export STRAPS_BUFF_STRAPS_SOURCE=${straps}
         '' + builtins.readFile ./scripts/fetch-deps.sh;
       };
-      testPackages = pkgs: neovim: [ neovim pkgs.luajitPackages.busted pkgs.luajitPackages.nlua ];
-      mkShell = pkgs: neovim: pkgs.mkShell {
-        packages = testPackages pkgs neovim ++ [ pkgs.direnv pkgs.coreutils (fetchDeps pkgs) ]
+      testPackages = nvimPkgs: [ nvimPkgs.neovim nvimPkgs.luajitPackages.busted nvimPkgs.luajitPackages.nlua ];
+      mkShell = pkgs: nvimPkgs: pkgs.mkShell {
+        packages = testPackages nvimPkgs ++ [ pkgs.direnv pkgs.coreutils (fetchDeps pkgs) ]
           ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.chromium ];
         STRAPS_ROOT = toString straps;
         STRAPS_BUFF_BUFF_SOURCE = toString buff;
@@ -74,8 +74,8 @@
           fi
         '';
       };
-      mkCheck = pkgs: neovim: pkgs.runCommand "straps-buff-unit-tests" {
-        nativeBuildInputs = testPackages pkgs neovim;
+      mkCheck = pkgs: nvimPkgs: pkgs.runCommand "straps-buff-unit-tests" {
+        nativeBuildInputs = testPackages nvimPkgs;
       } ''
         cp -r ${testSource} source
         chmod -R u+w source
@@ -124,8 +124,8 @@
         trynix = mkTrynix pkgs;
       });
       devShells = forAllSystems (pkgs: {
-        default = mkShell pkgs pkgs.neovim;
-        nvim-0_11 = mkShell pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.neovim;
+        default = mkShell pkgs pkgs;
+        nvim-0_11 = mkShell pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       });
       checks = forAllSystems (pkgs: {
         nixvim-startup =
@@ -155,8 +155,8 @@
           bash tests/ensure_deps.sh
           touch "$out"
         '';
-        unit-tests = mkCheck pkgs pkgs.neovim;
-        unit-tests-0_11 = mkCheck pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.neovim;
+        unit-tests = mkCheck pkgs pkgs;
+        unit-tests-0_11 = mkCheck pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       });
     };
 }
