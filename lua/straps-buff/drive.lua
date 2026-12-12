@@ -231,17 +231,20 @@ local function entries_of(rows, ordered, page_url)
     elseif row.role == "StaticText" then
       if name == "" then drop = true
       elseif ordered then
+        local contained = false
         for _, ancestor in ipairs(stack) do
+          contained = contained or container_roles[ancestor.row.role] == true
           if actionable(ancestor.row, ordered) or ancestor.name == name and not container_roles[ancestor.row.role] then
             drop = true
             break
           end
         end
         local previous, following = kept[#kept], rows[index + 1]
-        if previous and previous.name == name and previous.actionable then drop = true end
-        if following and following.role ~= "StaticText" and trim(following.name) == name then drop = true end
+        if not contained and previous and previous.name == name and previous.actionable then drop = true end
+        if not contained and following and following.role ~= "StaticText" and trim(following.name) == name then drop = true end
       elseif named[name] then drop = true end
-    elseif not actionable(row, ordered) and not kept_roles[row.role] and name == "" and (row.value == nil or row.value == "") then
+    elseif not (ordered and row.role == "row") and not actionable(row, ordered) and not kept_roles[row.role] and name == ""
+        and (row.value == nil or row.value == "") then
       drop = true
     end
     local entry
@@ -256,21 +259,29 @@ local function entries_of(rows, ordered, page_url)
     end
     if ordered then stack[#stack + 1] = { depth = depth, row = row, name = name, entry = entry } end
   end
-  local texts, folded = {}, {}
+  local texts, merged_text = {}, {}
   for _, entry in ipairs(kept) do
     local box = entry.container
     if box and not box.covered then
-      texts[box] = texts[box] or {}
-      texts[box][#texts[box] + 1] = entry.name
+      texts[box] = texts[box] or { names = {}, raw = {} }
+      texts[box].names[#texts[box].names + 1] = entry.name
+      texts[box].raw[#texts[box].raw + 1] = tostring(entry.row.name or "")
     end
   end
-  for box, names in pairs(texts) do
-    folded[box] = #box.name <= NAME_BYTES and box.name:gsub("%s+", "") == table.concat(names):gsub("%s+", "")
+  for box, list in pairs(texts) do
+    local name = box.name:gsub("%s+", " ")
+    if name == table.concat(list.names, " ") or name == trim((table.concat(list.raw):gsub("%s+", " "))) then
+      if #box.name <= NAME_BYTES then
+        merged_text[box] = true
+      else
+        box.row = { role = box.row.role, node = box.row.node }
+      end
+    end
   end
   local visible_entries = {}
   for _, entry in ipairs(kept) do
     if entry.covered and entry.row.role == "row" then entry.row = { role = "row", node = entry.row.node } end
-    if (not entry.covered or entry.row.role == "row") and not folded[entry.container] then
+    if (not entry.covered or entry.row.role == "row") and not merged_text[entry.container] then
       visible_entries[#visible_entries + 1] = entry
     end
   end
@@ -422,7 +433,9 @@ end
 
 local function message(record)
   if record.outcome == "succeeded" and record.value == nil then return quote("result dropped by Buff retention limits") end
-  return quote(without_stack(error_text(record) or record.outcome or "no outcome"), 512)
+  local text = quote(without_stack(error_text(record) or record.outcome or "no outcome"), 512)
+  if code_of(record) == "javascript_exception" then return "page script threw " .. text end
+  return text
 end
 
 local function failure(label, record, token, suffix)
@@ -449,10 +462,16 @@ local function too_large(snapshot)
 end
 
 local function closed_tab_advice(s, tab, closed)
+  local ok, status = pcall(s.client.inspect, s.client, { kind = "status" })
+  if not ok or type(status) ~= "table" or status.state ~= "running" then return "" end
   local open = {}
   for _, row in ipairs(tab_rows(s)) do
     if row.tab == tab and not closed then return "" end
-    if row.tab ~= tab and #open < OPEN_TAB_ADVICE then open[#open + 1] = "tab=" .. tab_token(s, row.tab) end
+    if row.tab ~= tab and #open < OPEN_TAB_ADVICE then
+      local stored, token = pcall(tab_token, s, row.tab)
+      if not stored then return "; the tab closed; list tabs with buff_inspect kind=tabs" end
+      open[#open + 1] = "tab=" .. token
+    end
   end
   if #open == 0 then return "; the tab closed and no tab is open; call buff_goto new_tab=true" end
   return "; the tab closed; pass one of " .. table.concat(open, " ") .. ", or list tabs with buff_inspect kind=tabs"
@@ -641,7 +660,8 @@ local function run_wait(s, tab, wait, settle, ctx, lines)
   local record = dispatch(s, wait_request(tab, wait, settle), ctx, { track = false })
   if record.outcome ~= "succeeded" then
     local more = code_of(record) == "wait_timeout" and "; pass a longer wait.timeout or another wait condition, or act on the current page"
-    lines[#lines + 1] = failure("wait", record, nil, more or nil)
+    lines[#lines + 1] = tab_failure(s, tab, "wait", record, nil, more)
+    return true
   end
 end
 
@@ -891,7 +911,7 @@ local function act(s, input, ctx)
   if succeeded == 0 or cancelled() then return table.concat(lines, "\n") end
   local ok, err = pcall(function()
     local wait = not stopped and input.wait or nil
-    if wait or settle then run_wait(s, tab, wait, settle, ctx, lines) end
+    local wait_failed = (wait or settle) and run_wait(s, tab, wait, settle, ctx, lines)
     local opened = settle and new_tab_notes(s, known, lines) or 0
     if input.result == "none" or cancelled() then return end
     local current, problem, previous = capture(s, tab, ctx)
@@ -904,9 +924,10 @@ local function act(s, input, ctx)
       lines[#lines + 1] = ("note: e%d now names the element that replaced it; retry the step"):format(replaced)
     end
     local outside = changed_keys == nil
-    local enabled_key = next(edited) and clicked and state.unlocked[clicked] == current.unlocked[clicked] and state.by_ref[clicked]
+    local enabled_key = next(edited) and clicked and state.locked[clicked] == "disabled" and not current.locked[clicked]
+      and state.unlocked[clicked] == current.unlocked[clicked] and state.by_ref[clicked]
     for key in pairs(changed_keys or {}) do if not edited[key] and key ~= enabled_key then outside = true end end
-    local button = opened == 0 and clicked and not stopped and current.roles[clicked] == "button"
+    local button = opened == 0 and clicked and not stopped and not wait_failed and current.roles[clicked] == "button"
     if button and state.locked[clicked] and current.locked[clicked] then
       lines[#lines + 1] = "note: the button is " .. current.locked[clicked] .. (next(edited)
         and "; if an earlier step enables it after a delay, call buff_page with wait.settle, then click again; else" .. LOCKED:sub(2)

@@ -1467,7 +1467,7 @@ it("keeps refs off reordered rows, notes replaced elements, marks filtered count
   local steps = { { ref = "e" .. promo, action = "check" }, { ref = "e" .. code, action = "fill", value = "x" } }
   local thrown = call("buff_act", { steps = steps })
   mock.results.set_control = nil
-  check(lines(thrown)[2] == "failed fill e" .. code .. ': "Uncaught Error: page says control cannot be edited"',
+  check(lines(thrown)[2] == "failed fill e" .. code .. ': page script threw "Uncaught Error: page says control cannot be edited"',
     "page error text on a locked ref selects no advice: " .. thrown)
 end)
 
@@ -2091,4 +2091,83 @@ it("keeps cell text the cell line cannot carry, marks grid rows, and words notes
   mock.results.wait = nil
   check(waited:find('failed wait: "wait condition not met within 300 ms"; pass a longer wait.timeout or another wait condition, '
     .. "or act on the current page", 1, true) ~= nil, "a wait timeout names the next call: " .. waited)
+end)
+
+it("limits the click exemption to enabling, keeps closed-tab advice to live browsers, and folds cells beside equal neighbours", function()
+  mock.rows = { row("Query", { role = "textbox", kind = "text", editable = true }), row("Search", { role = "button" }) }
+  local page = call("buff_page", {})
+  local query, search = page:match('%[e(%d+)%] textbox'), page:match('%[e(%d+)%] button')
+  mock.results.set_control = function(request)
+    mock.rows[1] = vim.tbl_extend("force", mock.rows[1], { value = request.value })
+    return record(request)
+  end
+  mock.results.activate = function(request)
+    mock.rows[2] = vim.tbl_extend("force", mock.rows[2], { disabled = true })
+    return record(request)
+  end
+  local sending = call("buff_act", { steps = { { ref = "e" .. query, action = "fill", value = "cats" },
+    { ref = "e" .. search, action = "click" } } })
+  check(has_line(sending, '~ [e' .. search .. '] button "Search" disabled') and not sending:find("changed nothing", 1, true),
+    "a click that disabled its button gets no dead-click note: " .. sending)
+  mock.rows = { row("Go", { role = "button" }) }
+  local go = call("buff_page", {}):match('%[e(%d+)%] button')
+  mock.results.activate = function(request)
+    mock.tabs, mock.status = {}, { state = "stopped" }
+    return record(request, { outcome = "unknown", error = { code = "browser_disconnected", message = "browser disconnected" } })
+  end
+  local died = call("buff_act", { ref = "e" .. go, action = "click" })
+  check(died:find('failed click e' .. go .. ': "browser disconnected" outcome=unknown; do not retry', 1, true) ~= nil
+    and not died:find("the tab closed", 1, true), "a browser that died gets no closed-tab advice: " .. died)
+  mock.status = { state = "running", browser = browser }
+  mock.tabs = { { tab = tab, url = "https://site.test/a", title = "Site" }, { tab = other_tab, url = "https://site.test/b", title = "B" } }
+  go = call("buff_page", {}):match('%[e(%d+)%] button')
+  local limit = sessions.limits.handles
+  finally(function() sessions.limits.handles = limit end)
+  local session = sessions.get(buffer, package.loaded["buff.api"])
+  mock.results.activate = function(request)
+    sessions.limits.handles = session.handle_count
+    table.remove(mock.tabs, 1)
+    return failed(request, "tab closed during attach", "tab_closed")
+  end
+  local full = call("buff_act", { ref = "e" .. go, action = "click" })
+  sessions.limits.handles = limit
+  check(full == ('failed click e%s: "tab closed during attach"; the tab closed; list tabs with buff_inspect kind=tabs'):format(go),
+    "closed-tab advice falls back to buff_inspect when no handle is free: " .. full)
+  mock.tabs = { { tab = tab, url = "https://site.test/a", title = "Site" } }
+  mock.rows = { row("Total cell", { role = "cell", name = "Total 5", depth = 1 }), row("Total", { name = "Total", depth = 2 }),
+    row("Total five", { name = "5", depth = 2 }), row("Five cell", { role = "cell", name = "5", depth = 1 }),
+    row("Five", { name = "5", depth = 2 }) }
+  local cells = call("buff_page", {})
+  check(has_line(cells, 'cell "Total 5"') and not has_line(cells, 'text "Total"') and has_line(cells, 'cell "5"'),
+    "a cell whose last text equals the next cell's name still folds: " .. cells)
+end)
+
+it("marks native table rows, keeps long and relabelled cell text, and separates page errors and wait failures", function()
+  local long = string.rep("w", 100)
+  mock.rows = { row("Tr", { role = "row", name = "", depth = 1 }), row("Box", { role = "checkbox", kind = "checkbox", depth = 2 }),
+    row("Name cell", { role = "cell", name = "Carol", depth = 2 }), row("Carol", { depth = 3 }),
+    row("Long cell", { role = "cell", name = long .. " " .. long, depth = 1 }), row("First", { name = long, depth = 2 }),
+    row("Second", { name = long, depth = 2 }), row("Pay cell", { role = "cell", name = "Pay $10 0 to Bob", depth = 1 }),
+    row("Pay", { name = "Pay $100 to Bob", depth = 2 }) }
+  local page = call("buff_page", {})
+  check(has_line(page, "row") and has_line(page, 'cell "Carol"'), "a native table row holding a control prints as a bare row: " .. page)
+  check(has_line(page, "cell") and select(2, page:gsub('\ntext "' .. long .. '"', "")) == 2 and not page:find('cell "w', 1, true),
+    "a cell whose text exceeds the name cut prints as a bare cell line before its text: " .. page)
+  check(has_line(page, 'cell "Pay $10 0 to Bob"') and has_line(page, 'text "Pay $100 to Bob"'),
+    "a cell name that differs from its text only in spacing keeps the text: " .. page)
+  mock.rows = { row("Load", { role = "button" }) }
+  local load = call("buff_page", {}):match('%[e(%d+)%] button')
+  mock.results.wait = function(request) return failed(request, "wait condition not met within 300 ms", "wait_timeout") end
+  local timed = call("buff_act", { ref = "e" .. load, action = "click", wait = { text = "never" } })
+  check(timed:find("pass a longer wait.timeout", 1, true) ~= nil and not timed:find("changed nothing", 1, true),
+    "a click whose wait timed out gets no dead-click note: " .. timed)
+  mock.tabs[2] = { tab = other_tab, url = "https://site.test/b", title = "B" }
+  local token = sessions.get(buffer, package.loaded["buff.api"]):store("tab", other_tab, true)
+  mock.results.wait = function(request)
+    table.remove(mock.tabs, 1)
+    return failed(request, "tab expired or unknown", "operation_failed")
+  end
+  local closed = call("buff_act", { ref = "e" .. load, action = "click", wait = { text = "x" }, result = "none" })
+  check(closed == 'ok click e' .. load .. '\nfailed wait: "tab expired or unknown"; the tab closed; pass one of tab=' .. token
+    .. ", or list tabs with buff_inspect kind=tabs", "a wait on a tab that closed names the open tabs: " .. closed)
 end)
