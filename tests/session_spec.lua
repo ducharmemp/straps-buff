@@ -255,3 +255,59 @@ it("enforces byte limits and expires history", function()
   check(not pcall(s.resolve, s, token, "tab"), "expired handle accepted")
   check(s.handle_count == 0 and s.bytes == 0, "expired bytes retained")
 end)
+it("reports the current page of a tab handle and the newest label of a node handle", function()
+  local tab, listed = {}, nil
+  local inspecting = { client = function()
+    local client = api.client()
+    function client:inspect(request)
+      check(request.kind == "tabs", "targets requested something other than the cached tab list")
+      if listed == "error" then error("no browser") end
+      return listed
+    end
+    return client
+  end }
+  local buffer = vim.api.nvim_create_buf(false, true)
+  buffers[#buffers + 1] = buffer
+  check(sessions.targets(buffer, { target = { tab = "b1:tab:1" } }) == nil, "a buffer without a session reported targets")
+  local s = sessions.get(buffer, inspecting)
+  local handle = s:store("tab", tab, true)
+  listed = { tabs = { { tab = tab, url = "https://bank.example/" .. string.rep("a", 3000), title = string.rep("t", 300) },
+    { tab = {}, url = "https://other.example/", title = "Other" } } }
+  local found = sessions.targets(buffer, { target = { tab = handle } })
+  check(found.tab.handle == handle, "tab handle not echoed")
+  check(found.tab.url == "https://bank.example/" .. string.rep("a", 2048 - #"https://bank.example/"), "url not cut to 2048 bytes")
+  check(found.tab.title == string.rep("t", 200), "title not cut to 200 bytes")
+  listed.tabs[1].title = string.rep("€", 100)
+  local multibyte = sessions.targets(buffer, { target = { tab = handle } }).tab.title
+  check(multibyte == string.rep("€", 66), "multibyte title not cut at a character boundary within 200 bytes")
+  check(found.node == nil, "node reported without a node handle")
+  local function page(rows, tab_handle, document) return { tab = tab_handle, document = document, rows = rows } end
+  local old = s:store("snapshot", page({ { node = "n1", role = "button", name = "Save" } }, handle, "d1"))
+  local new_snapshot = s:store("snapshot", page({ { node = "n1", role = "link", name = "Delete", url = "https://x/" } }, handle, "d1"))
+  local other_tab = s:store("snapshot", page({ { node = "n1", role = "button", name = "Other tab" } }, "b1:tab:other", "d1"))
+  local other_page = s:store("snapshot", page({ { node = "n1", role = "button", name = "Old page" } }, handle, "d0"))
+  s.items[old].created = s.items[new_snapshot].created - 1
+  local target = { tab = handle, document = "d1", node = "n1" }
+  found = sessions.targets(buffer, { target = target })
+  check(found.node.handle == "n1" and found.node.role == "link" and found.node.name == "Delete", "newest snapshot label not reported")
+  check(found.node.url == "https://x/", "node url missing")
+  s:remove(new_snapshot)
+  s:remove(old)
+  check(sessions.targets(buffer, { target = target }).node == nil, "node label taken from another tab or page")
+  s:remove(other_tab)
+  s:remove(other_page)
+  check(sessions.targets(buffer, { target = { tab = handle, node = "n1" } }).node == nil, "node reported without a snapshot listing it")
+  check(sessions.targets(buffer, { target = { tab = "b1:tab:999" } }) == nil, "unknown tab handle reported")
+  local view_identity = {}
+  local view = s:store("view", view_identity, true)
+  listed.tabs[#listed.tabs + 1] = { tab = view_identity, url = "https://view.example/" }
+  check(sessions.targets(buffer, { target = { tab = view } }) == nil, "handle of another kind reported as a tab")
+  listed = "error"
+  check(sessions.targets(buffer, { target = { tab = handle } }) == nil, "tab reported when the tab list failed")
+  listed = { tabs = {} }
+  check(sessions.targets(buffer, { target = { tab = handle } }) == nil, "closed tab reported")
+  check(sessions.targets(buffer, { source = "x" }) == nil and sessions.targets(buffer, "x") == nil, "input without a target reported")
+  s.items[handle].created = 0
+  listed = { tabs = { { tab = tab, url = "https://bank.example/" } } }
+  check(sessions.targets(buffer, { target = { tab = handle } }) == nil, "expired tab handle reported")
+end)

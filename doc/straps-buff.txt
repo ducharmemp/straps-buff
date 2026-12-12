@@ -1,6 +1,7 @@
 *straps-buff.txt*  Buff browser tools for Straps
 
-straps-buff registers six tools through Buff API v1. Linux runtime suites pass on
+straps-buff registers nine default tools through Buff API v1, plus buff_read
+when Buff advertises features.read_text. Linux runtime suites pass on
 Neovim 0.11.5 and 0.12.6 with sandboxed Chromium; non-host runtime acceptance
 remains outstanding. README.md contains the full response contract.
 
@@ -20,7 +21,13 @@ SETUP                                                        *straps-buff-setup*
 Configure Buff separately. From trusted configuration outside a Straps session: >lua
     require("straps-buff").setup()
 <
-The published pins support the six default tools and do not support screenshots.
+The published pins support the nine default tools but not screenshots,
+buff_read, waits, form submission, select-by-label, document-order rendering,
+user-gesture activation, rich-text and text-combobox kinds, or refusal codes.
+buff_page and buff_act report a missing wait feature, and buff_act a missing
+submit feature, when a request needs it. Without document_order, buff_page
+lists rows in Chromium's array order (controls before most text) and says
+nothing; a click on a target=_blank link opens no tab.
 To enable screenshots, install Buff with features.screenshot and Straps with
 straps.images.register_command. Set screenshot = true in trusted startup configuration
 after Straps setup and before opening a Straps session or running the model.
@@ -53,6 +60,10 @@ TOOLS                                                        *straps-buff-tools*
     buff_view      exec     Human browser views, help, next/previous navigation.
     buff_export    browser  Exclusive log export; mode 0600; refuses overwrite.
     buff_release   browser  Release caller resources without stopping the browser.
+    buff_goto      browser  Start if stopped, open a URL, return a compact page.
+    buff_page      browser  Optional wait, then a fresh compact page.
+    buff_act       browser  Act on [eN] refs; return a diff.
+    buff_read      browser  Quoted readable text (features.read_text only).
 
 An exact buff_operate grant covers start, stop, close, and discard without
 secondary prompts or browser ownership restrictions. A successful stop or view
@@ -60,12 +71,58 @@ discard posts an INFO notification naming the session. Admission comes from
 trusted Straps context, never a model-supplied flag. Human Buff prompts remain.
 The browser is shared, so an admitted stop affects other sessions.
 
+COMPACT DRIVING                                            *straps-buff-compact*
+
+buff_goto, buff_page, buff_act and buff_read return plain text. Each page or
+text body starts with an [untrusted page] or [untrusted text] header holding
+the tab token, URL and title; ok, failed, note and navigated lines can precede
+it. Page strings are double-quoted; names are trimmed. Quotes, backslashes,
+control characters, U+2028/U+2029, bidirectional controls, U+FEFF, zero-width
+and other invisible characters, prepended concatenation marks, variation
+selectors and tag characters are escaped, and invalid UTF-8 becomes U+FFFD, so
+page text cannot forge output lines. Actionable rows carry [eN] refs; a row
+keeps its ref across consecutive snapshots of the same document, and numbering
+continues across documents, tabs and buff_release for the session, so old refs
+and refs from another tab fail. A new element takes a removed one's ref only
+when all removed and added rows print alike, in order, after the same rows,
+and the previous state was not cut. Frames show as frame lines without their
+content. With Buff features.document_order, a table cell that holds a non-text
+row prints only its contents, a table row that does prints as a bare row line,
+and a cell whose name equals its text prints as one cell line. Before the
+first successful step of a call, disabled or read-only rows refuse edits;
+check on a radio button, follow on a row without a URL, and follow on a
+javascript: link or on a scheme other than http(s) that differs from the
+page's, are refused before any browser call. buff_act runs one action or up to
+20 steps, stops at the first step that does not succeed, skips wait after a
+failure, and returns +/-/~ lines since the previous page, "no visible change",
+"no line matches find or interactive", "navigated" and the new page, or the
+page after "rows reordered", or after "most rows changed" when the whole page
+fits in limit and is shorter than the diff (a cancellation returns at once,
+without a page; so does a cancelled buff_page wait); find (ASCII
+case-insensitive, matched against the escaped line) and interactive filter
+diff lines. Steps after a navigation act on the old page, so put a navigating
+click or submit last. A diff header omits an unchanged URL and title. Rows
+marked "not fillable" refuse fill. Use click for radio buttons. Refusal lines
+name the next call, such as buff_evaluate or asking the user. Unknown outcomes
+of effectful steps say "do not retry" and name the operation token. A
+snapshot, step, read or goto on a tab that closed names the open tabs to pass.
+Without Buff features.submit, a call with a submit step fails before any step
+runs.
+buff_page wait = { text, gone, url, timeout, settle } waits in Buff for
+rendered text, URL and a parsed document (timeout 100-30000 ms; settle pauses
+before the first check, for suggestions that appear after a fill). buff_goto
+refuses javascript: URLs before any browser call and notes an empty page,
+which buff_page with wait.settle can read once script renders it. buff_read
+pages text by byte offset.
+README.md lists every field, default and bound.
+
 ARGUMENTS                                                *straps-buff-arguments*
 
 Inputs are objects; unknown properties fail validation. Tokens are session-scoped
 strings of 1–128 bytes obtained from responses. Other nonempty strings have a
-65536-byte limit unless stated otherwise. Scalar text/select control values
-accept 0–65536 bytes.
+65536-byte limit unless stated otherwise: find, wait.text, wait.gone and
+wait.url take 4096 bytes, buff_goto url 8192 bytes, and ref 2–16 bytes.
+Scalar text/select control values accept 0–65536 bytes.
 
 buff_inspect requires kind:
     status, tabs, views, operations   No other fields.
@@ -149,14 +206,15 @@ running work. It does not stop the browser. Session-buffer wipe also releases.
 
 RESPONSES                                                *straps-buff-responses*
 
-Tools return JSON strings. API responses use { "untrusted": true, "data": ... }.
-Paginated responses expose data.rows, optional data.next_offset, and its alias
-data.cursor. Result rows contain one UTF-8-safe text chunk; data.text remains.
-Events retain data.events as an alias for data.rows. Row positions, result byte
-positions, and event sequence numbers use distinct cursor units. An absent
-continuation means the page has no further retained content. page/list_page/result
-also preserve their former top-level fields. operations returns operations
-(a list of retained operation tokens) and expires_after_seconds = 600.
+The six JSON tools return JSON strings. API responses use { "untrusted": true,
+"data": ... }. Paginated responses expose data.rows, optional data.next_offset,
+and its alias data.cursor. Result rows contain one UTF-8-safe text chunk;
+data.text remains. Events retain data.events as an alias for data.rows. Row
+positions, result byte positions, and event sequence numbers use distinct cursor
+units. An absent continuation means the page has no further retained content.
+page/list_page/result also preserve their former top-level fields. operations
+returns operations (a list of retained operation tokens) and
+expires_after_seconds = 600.
 
 Retained Buff operation records include id, serial, action, state, effect,
 completed_steps;
@@ -176,14 +234,22 @@ capacity and inspect the operation rather than retrying it.
 
 LIMITS                                                       *straps-buff-limits*
 
-Responses are limited to 64 KiB after encoding. Retention allows four snapshots
-of at most 1 MiB each, 128 operation tokens, 128 results of at most 256 KiB each,
-and 4096 identity handles per session. Tokens expire 600 seconds after creation;
-reads do not renew them. Observation handles remain until unsubscribe/disposal,
-release or browser generation change. Capacity eviction can expire other tokens
-sooner. Accounted
-retention budgets are 16 MiB/session and 64 MiB globally, with 128-byte identity
-charges; these are not process memory limits.
+Compact driving keeps one ref table per tab for at most four tabs per session,
+each at most 1 MiB minus 4 KiB; larger pages keep the first rows that fit and
+report "truncated kept=N of M". One retained page listing and one retained
+text per session, each at most 1 MiB. Compact output is capped at 32 KiB or
+Straps' max_tool_result_bytes minus 1 KiB, whichever is smaller, and at least
+1 KiB.
+
+JSON tool responses are limited to 64 KiB after encoding. Retention allows four
+snapshots of at most 1 MiB each, 128 operation tokens, 128 results of at most
+256 KiB each, and 4096 identity handles per session. Tokens expire 600 seconds
+after creation; reads do not renew them, but compact tools renew a tab token
+each time they print it. Observation handles remain until
+unsubscribe/disposal, release or browser generation change. Capacity eviction
+can expire other tokens sooner. Accounted retention budgets are 16 MiB/session
+and 64 MiB globally, with 128-byte identity charges; these are not process
+memory limits.
 
 Adapter snapshot retention overflow or an oversized row raises an error. Buff
 first replaces snapshots over its own 1 MiB bound with empty rows and truncation

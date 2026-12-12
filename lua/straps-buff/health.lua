@@ -13,6 +13,7 @@ function M.check()
     vim.health.error("Straps is missing from runtimepath")
   elseif registry.get("tool.buff_inspect") then
     vim.health.ok("Buff tools registered")
+    if registry.get("tool.buff_page") then vim.health.ok("Compact browser tools registered") end
   else
     vim.health.warn("Buff tools are not registered; run setup() from trusted configuration")
   end

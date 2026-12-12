@@ -42,14 +42,18 @@ before_each(function()
   end, on_cancel = function(callback) context.cancel = callback end, cancelled = function() return false end }
 end)
 after_each(function() vim.api.nvim_buf_delete(buffer, { force = true }) end)
-it("registers six capabilities without redefining unchanged setup", function()
+it("registers default tools without redefining unchanged setup and skips unsupported features", function()
   local plugin = require("straps-buff")
   plugin.setup()
   local versions = {}
   for _, spec in ipairs(tools.specs) do
     local entry = registry.get("tool." .. spec.name)
-    check(entry.capability == spec.capability, "wrong capability for " .. spec.name)
-    versions[spec.name] = entry.version
+    if spec.feature then
+      check(entry == nil, "registered " .. spec.name .. " without Buff feature " .. spec.feature)
+    else
+      check(entry.capability == spec.capability, "wrong capability for " .. spec.name)
+      versions[spec.name] = entry.version
+    end
   end
   plugin.setup()
   for name, version in pairs(versions) do check(registry.get("tool." .. name).version == version, "setup redefined " .. name) end
@@ -145,7 +149,8 @@ it("release affects only the caller and never creates a browser client", functio
 end)
 it("declares browser capability for effectful tools and read for inspection", function()
   local expected = { buff_inspect = "read", buff_operate = "browser", buff_evaluate = "browser", buff_view = "exec",
-    buff_export = "browser", buff_release = "browser" }
+    buff_export = "browser", buff_release = "browser", buff_goto = "browser", buff_page = "browser", buff_act = "browser",
+    buff_read = "browser" }
   for _, spec in ipairs(tools.specs) do check(spec.capability == expected[spec.name], "capability " .. spec.name) end
 end)
 it("names the failing field and the selected variant in validation errors", function()

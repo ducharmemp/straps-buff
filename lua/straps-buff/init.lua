@@ -17,7 +17,9 @@ function M.setup(options)
     "straps-buff: Straps registry is required; install Straps before setup")
   assert(registry.active_scope() == nil, "straps-buff: setup must run from trusted configuration outside a Straps session")
   assert(registry.get("fn.capability"), "straps-buff: Straps setup must run before adapter setup")
-  local specs = vim.list_extend({}, require("straps-buff.tools").specs)
+  local available = api.features or {}
+  local specs = vim.tbl_filter(function(spec) return spec.feature == nil or available[spec.feature] == true end,
+    require("straps-buff.tools").specs)
   local screenshot
   if options.screenshot then
     screenshot = require("straps-buff.screenshot")
@@ -26,6 +28,9 @@ function M.setup(options)
     assert(has_images and type(images.register_command) == "function", "straps-buff: Straps image command registration required")
     specs[#specs + 1] = screenshot.spec
   end
+  local targets = registry.get("fn.browser_targets")
+  assert(not targets or (installed["fn.browser_targets"] and vim.deep_equal(targets, installed["fn.browser_targets"])),
+    "straps-buff: registry collision at fn.browser_targets")
   for _, spec in ipairs(specs) do
     local name = "tool." .. spec.name
     local existing = registry.get(name)
@@ -61,6 +66,14 @@ end
       }, { scope = "global" })
       installed[name] = registry.get(name)
     end
+  end
+  if not installed["fn.browser_targets"] then
+    registry.define({ name = "fn.browser_targets", kind = "fn",
+      doc = "(bufnr, input) -> { tab = { handle, url, title }?, node = { handle, role, name, url }? } or nil,"
+        .. " from this session's cached Buff state.",
+      source = 'return function(bufnr, input) return require("straps-buff.session").targets(bufnr, input) end',
+    }, { scope = "global" })
+    installed["fn.browser_targets"] = registry.get("fn.browser_targets")
   end
   return M
 end
