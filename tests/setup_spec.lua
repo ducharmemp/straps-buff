@@ -63,3 +63,13 @@ end
   check(vim.deep_equal(registry.get("fn.capability"), classifier), "existing browser classifier redefined")
   check(vim.deep_equal(registry.call("fn.capability"), { "browser", "custom" }), "existing category list changed")
 end)
+
+it("registers the browser target reader once and rejects a replacement", function()
+  local reader = registry.get("fn.browser_targets")
+  check(reader ~= nil and reader.source:find('require("straps-buff.session").targets', 1, true) ~= nil, "browser target reader missing")
+  plugin.setup()
+  check(vim.deep_equal(registry.get("fn.browser_targets"), reader), "repeat setup redefined the browser target reader")
+  registry.define({ name = "fn.browser_targets", kind = "fn", source = "return function() return { tab = {} } end" })
+  local ok, err = pcall(plugin.setup)
+  check(not ok and tostring(err):find("collision at fn.browser_targets", 1, true) ~= nil, "replaced browser target reader accepted")
+end)

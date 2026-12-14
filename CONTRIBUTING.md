@@ -4,7 +4,7 @@ Contributors must run each spec in a separate Neovim process and retain Chromium
 
 ## Sources and shells
 
-The root flake pins nixpkgs inputs without a lockfile. The default shell selects Neovim from revision `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504`; `nvim-0_11` selects Neovim from `ac62194c3917d5f474c1a844b6fd6da2db95077d`. Both provide LuaJIT busted and nlua. Linux shells also provide Chromium. Probe `nvim --version` in each shell before reporting version-specific acceptance.
+The root flake pins nixpkgs inputs without a lockfile. The default shell selects Neovim from revision `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504`; `nvim-0_11` selects Neovim from `ac62194c3917d5f474c1a844b6fd6da2db95077d`. Each shell takes Neovim, LuaJIT busted and nlua from the same revision, because busted runs specs through nlua and nlua's shebang names its own revision's Neovim. Linux shells also provide Chromium. Probe `nlua -e 'print(tostring(vim.version()))' < /dev/null` in each shell before reporting version-specific acceptance; `nvim --version` alone does not show which Neovim runs the specs.
 
 Install direnv on the host and enable its shell hook (`eval "$(direnv hook bash)"` for Bash, or `direnv hook zsh` through `eval` for Zsh). From the repository root, run `direnv allow` once. `.envrc` loads the default flake shell and prepares pinned dependencies. Nix, direnv's host hook, and checkout authorization must exist before automatic entry; the development shell also supplies the direnv executable.
 
@@ -37,6 +37,7 @@ Run focused specs:
 nix develop path:. --no-write-lock-file --command busted tests/adapter_spec.lua
 nix develop path:. --no-write-lock-file --command busted tests/permissions_spec.lua
 nix develop path:. --no-write-lock-file --command busted tests/session_spec.lua
+nix develop path:. --no-write-lock-file --command busted tests/drive_spec.lua
 nix develop path:. --no-write-lock-file --command bash -c 'BUFF_REQUIRE_CHROME=1 busted tests/chromium_spec.lua'
 ```
 
@@ -101,6 +102,8 @@ The current verification host is `x86_64-linux`; `nix config show builders` retu
 
 ## Observed results
 
+On 2026-12-13, after the flake change that takes busted and nlua from each shell's own revision, `x86_64-linux` runs passed every root spec on Neovim 0.12.6 and 0.11.5, confirmed with `nlua` in each shell, with local Straps and Buff checkouts (`drive_spec` 147 tests). With the pinned dependencies every root spec passed except `permissions_spec`, which fails to load because the pinned Straps has no `tests/helpers/route_stub.lua`; the error names the `STRAPS_ROOT` store path in the dev shell, and `.deps/straps` lacks the file too. Before that change the `nvim-0_11` shell and the `unit-tests-0_11` check ran every spec on Neovim 0.12.6, so earlier results labelled 0.11.5, including the 2026-11-06 results below and an earlier `chromium_spec` failure reported for 0.11.5, ran on 0.12.6. All eighteen local Buff specs passed in separate processes on Neovim 0.12.7 after the transport changes that replace lone surrogate escapes in replies and the events Buff reads and drop other events that fail to decode. All eighteen also passed on Neovim 0.11.5 after Buff counted a tab row as deleted when its extmark is empty or inverted: Neovim 0.11.5 does not set `invalid` on a whole-line extmark whose line is deleted or replaced, and before that change `ui_spec` and `buffers_spec` failed there. All 846 `drive_spec` assertions fired when inverted one at a time with `STRAPS_BUFF_INVERT`: each inverted run reported `COUNTERFACTUAL=N` for its selected assertion. `startup-stop-removes-process-profile` and `failure-test-cleanup` used to fail when several `chromium_spec` runs shared the host: six parallel local runs failed 5 of 12 times. Buff deleted the profile when Chromium's main process exited, and Chromium's helper processes then wrote cache and network-state files into it again. Buff now starts Chromium in its own process group and deletes the profile after the group is empty; six parallel local runs then passed 12 of 12. In the final pass every spec run passed except the pinned `permissions_spec` load failure. The pinned `chromium_spec` runs 8 tests and the local one 9 because the screenshot test needs `features.screenshot`, which the pinned Buff does not report. Browser runs used Chromium 156.0.8078.47 without disabling its sandbox.
+
 On 2026-11-06, `x86_64-linux` runs passed all four root specs on Neovim 0.12.6 and 0.11.5: adapter, permissions, session, and real Chromium. All fifteen patched Buff specs passed in separate processes on both versions. Browser runs required Chromium and used Chromium 156.0.8078.47 without disabling its sandbox. Added assertions received selected-failure counterfactual checks on both inputs, followed by restored passing runs. Separate fresh code and documentation reviews found no remaining findings after fixes.
 
 Host flake checks and the adapter package build passed. All declared platform derivations evaluated with `--all-systems --no-build`; that evaluation established neither non-host builds nor runtime behavior. A later request to repeat that evaluation was denied and was not retried. `aarch64-linux` and `aarch64-darwin` runtime acceptance remain blocked by unavailable execution environments. That run preceded the published dependency pins now recorded in `flake.nix`.
@@ -115,12 +118,13 @@ On 2026-12-04, the idle-expiry, inline-result, `delay_ms`/`poll_ms`, and `buff_p
 
 Assert observable effects, including model-origin Straps permission decisions. A direct registry call does not test tool admission. For every new assertion, invert its condition, observe failure, restore it, and rerun. Run the full suites after fixes. Report skipped tests and unavailable platforms as unverified.
 
-The adapter, screenshot, session, and permissions specs print `ASSERTIONS=N`. After each restored passing run, run every assertion index from 1 through that spec's reported N with `STRAPS_BUFF_INVERT` set. Each run must fail at the selected assertion; an unrelated failure does not establish the assertion's sensitivity. For example, these commands invert assertion 1:
+The adapter, drive, screenshot, session, and permissions specs print `ASSERTIONS=N`. After each restored passing run, run every assertion index from 1 through that spec's reported N with `STRAPS_BUFF_INVERT` set. Each run must fail at the selected assertion; an unrelated failure does not establish the assertion's sensitivity. For example, these commands invert assertion 1:
 
 ```sh
 nix develop path:. --no-write-lock-file --command env STRAPS_BUFF_INVERT=1 busted tests/adapter_spec.lua
 nix develop path:. --no-write-lock-file --command env STRAPS_BUFF_INVERT=1 busted tests/session_spec.lua
 nix develop path:. --no-write-lock-file --command env STRAPS_BUFF_INVERT=1 busted tests/permissions_spec.lua
+nix develop path:. --no-write-lock-file --command env STRAPS_BUFF_INVERT=1 busted tests/drive_spec.lua
 ```
 
 List real-browser assertion names with `BUFF_CHECK_LIST=1`, then run each reported name through `BUFF_COUNTERFACTUAL`. Replace `CHECK_NAME` with one exact name from that run; each inversion must fail at that check. These variables select assertion inversions and do not replace the restored browser run:

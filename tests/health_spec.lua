@@ -7,6 +7,11 @@ it('checks dependencies and registration without creating a browser client', fun
   require('straps-buff.health').check()
   assert.is_truthy(table.concat(reports):find('ok:Buff API v1 available', 1, true))
   assert.is_truthy(table.concat(reports):find('ok:Buff tools registered', 1, true))
+  assert.is_truthy(table.concat(reports):find('ok:Compact browser tools registered', 1, true))
+  reports = {}
+  package.loaded['straps.registry'] = { get = function(name) if name ~= 'tool.buff_page' then return {} end end }
+  require('straps-buff.health').check()
+  assert.is_falsy(table.concat(reports):find('Compact browser tools', 1, true))
   reports = {}
   package.loaded['buff.api'] = { version = function() return 2 end }
   require('straps-buff.health').check()

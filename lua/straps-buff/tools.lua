@@ -180,6 +180,8 @@ local function summary(spec)
   end
   return " Accepted forms, required then [optional]: " .. table.concat(forms, " | ") .. "."
 end
+local drive = require("straps-buff.drive")
+vim.list_extend(M.specs, drive.specs)
 local by_name = {}
 for _, spec in ipairs(M.specs) do
   by_name[spec.name] = spec
@@ -226,7 +228,7 @@ local function matches(value, schema)
     end
     for _, key in ipairs(schema.required) do if value[key] == nil then return false end end
   elseif kind == "array" then
-    if type(value) ~= "table" or not vim.islist(value) or #value > schema.maxItems then return false end
+    if type(value) ~= "table" or not vim.islist(value) or #value > schema.maxItems or #value < (schema.minItems or 0) then return false end
     for _, child in ipairs(value) do if not matches(child, schema.items) then return false end end
   elseif kind == "integer" then
     if type(value) ~= "number" or value % 1 ~= 0 or value < schema.minimum or value > schema.maximum then return false end
@@ -244,6 +246,8 @@ local function describe(schema)
   elseif schema.type == "string" then
     return ("a string of %d-%d bytes"):format(schema.minLength or 0, schema.maxLength or limits.source)
   elseif schema.type == "integer" then return ("an integer from %d to %d"):format(schema.minimum, schema.maximum)
+  elseif schema.type == "array" and schema.items.type == "object" then
+    return ("an array of %d-%d objects"):format(schema.minItems or 0, schema.maxItems)
   elseif schema.type == "array" then return ("an array of at most %d %s"):format(schema.maxItems, "nonempty strings")
   elseif schema.type == "object" then return "an object"
   end
@@ -261,6 +265,14 @@ local function problem(value, schema, path)
     for _, key in ipairs(sorted_keys(value)) do
       local kind, name, child = problem(value[key], schema.properties[key], child_path(path, key))
       if kind then return kind, name, child end
+    end
+    return nil
+  end
+  if schema.type == "array" and schema.items.type == "object" and type(value) == "table" and vim.islist(value)
+    and #value >= (schema.minItems or 0) and #value <= schema.maxItems then
+    for index, child in ipairs(value) do
+      local kind, name, child_schema = problem(child, schema.items, ("%s[%d]"):format(path, index))
+      if kind then return kind, name, child_schema end
     end
     return nil
   end
@@ -402,6 +414,7 @@ local function response(s, value, query)
       for token, item in pairs(s.items) do
         if item.kind ~= "operation" and not item.reserved then s:remove(token) end
       end
+      s.current_tab = nil
     end
     s.browser = browser
   end
@@ -457,19 +470,45 @@ local function response(s, value, query)
   return session.encode({ untrusted = true, data = data })
 end
 
-local function operation_response(s, record, token, query)
+local function expire(s, record)
   if record.resource_generation ~= nil and s.client.generation
     and record.resource_generation ~= s.client:generation() then
     local expired = {}
     for key, value in pairs(record) do expired[key] = value end
-    record = expired
-    record.value = nil
-    if record.reconciliation then
-      record.reconciliation = vim.tbl_extend("force", record.reconciliation, { views = {} })
+    expired.value = nil
+    if expired.reconciliation then
+      expired.reconciliation = vim.tbl_extend("force", expired.reconciliation, { views = {} })
     end
-    record.resources_expired = true
+    expired.resources_expired = true
+    return expired
   end
+  return record
+end
+
+local function settle_reservation(s, record, token)
   local item = token and s.items[token]
+  if not item or not item.reservation then return end
+  if type(record.value) == "table" then
+    local reserved = s.items[item.reservation]
+    if reserved and record.value[reserved.kind] then
+      local kind = reserved.kind
+      local bound = s:bind(item.reservation, record.value[kind])
+      item.reservation = nil
+      return kind, bound
+    end
+  end
+  if record.state == "completed" then
+    s:remove(item.reservation)
+    item.reservation = nil
+  end
+end
+
+local function detached(action)
+  return { action = action, state = "observer_detached", outcome = "unresolved", effect = "unresolved", observer_detached = true }
+end
+
+local function operation_response(s, record, token, query)
+  record = expire(s, record)
   local primary = {}
   if type(record.value) == "table" then
     for kind in pairs(identities) do
@@ -477,17 +516,8 @@ local function operation_response(s, record, token, query)
       if identity and s.reverse[identity] then primary[kind] = s.reverse[identity] end
     end
   end
-  if item and item.reservation and type(record.value) == "table" then
-    local reserved = s.items[item.reservation]
-    if reserved and record.value[reserved.kind] then
-      primary[reserved.kind] = s:bind(item.reservation, record.value[reserved.kind])
-      item.reservation = nil
-    end
-  end
-  if item and item.reservation and record.state == "completed" then
-    s:remove(item.reservation)
-    item.reservation = nil
-  end
+  local kind, bound = settle_reservation(s, record, token)
+  if kind then primary[kind] = bound end
   local ok, output = pcall(response, s, record, query)
   if ok then return output end
   return session.encode({ untrusted = true, data = { id = token, action = record.action, state = record.state,
@@ -497,58 +527,75 @@ local function operation_response(s, record, token, query)
     recovery = "Operation was dispatched; do not retry. Inspect this operation or cached resources after freeing capacity." } })
 end
 
-local function submit(s, request, ctx)
+local function dispatch(s, request, ctx, options)
   assert(type(ctx.await) == "function" and type(ctx.on_cancel) == "function", "straps-buff: asynchronous Straps context required")
-  local reserved = s:store("operation", {}, true)
-  local operation = s.items[reserved]
-  operation.reserved = true
+  local track = not (options and options.track == false)
   local resource = ({ start = "browser", new_tab = "tab", observe = "observation" })[request.action]
     or request.action == "view" and request.command == "open" and "view"
-  if resource then
-    local ok, token = pcall(s.store, s, resource, {}, true)
-    if not ok then s:remove(reserved); error(token) end
-    operation.reservation = token
-    s.items[token].reserved = true
+  assert(track or not resource, "straps-buff: untracked dispatch cannot reserve resources")
+  local reserved
+  if track then
+    reserved = s:store("operation", {}, true)
+    local operation = s.items[reserved]
+    operation.reserved = true
+    if resource then
+      local ok, token = pcall(s.store, s, resource, {}, true)
+      if not ok then s:remove(reserved); error(token, 0) end
+      operation.reservation = token
+      s.items[token].reserved = true
+    end
   end
+  local function forget() if reserved then s:remove(reserved) end end
   local record = ctx.await(function(resolve)
     local submission
     local cancelled = false
     local function detach()
       if not submission then return end
       submission.cancel_observation()
-      resolve({ id = submission.id, action = request.action, state = "observer_detached",
-        outcome = "unresolved", effect = "unresolved", observer_detached = true })
+      local value = detached(request.action)
+      value.id = submission.id
+      resolve(value)
     end
     ctx.on_cancel(function()
       cancelled = true
       detach()
     end)
     if cancelled or (ctx.cancelled and ctx.cancelled()) then
-      s:remove(reserved)
+      forget()
       return resolve({ outcome = "cancelled" })
     end
     local ok, result = pcall(s.client.submit, s.client, request, resolve)
-    if not ok then s:remove(reserved); error(result) end
+    if not ok then forget(); error(result, 0) end
     submission = result
-    if submission and submission.id then
-      s:bind(reserved, submission.id)
-      s.items[reserved].reserved = true
-    else s:remove(reserved) end
+    if reserved then
+      if submission and submission.id then
+        s:bind(reserved, submission.id)
+        s.items[reserved].reserved = true
+      else forget() end
+    end
     if cancelled then detach() end
   end)
-  if s.items[reserved] then
+  record = record or detached(request.action)
+  if reserved and s.items[reserved] then
     s.items[reserved].reserved = nil
-    s.items[reserved].created = vim.uv.hrtime() / 1e9
+    s:touch(reserved)
   end
   local notice = ({ stop = "browser stopped", discard_view = "view discarded" })[request.action]
-  if notice and record and record.outcome == "succeeded" then
+  if notice and record.outcome == "succeeded" then
     vim.notify("straps-buff: " .. notice .. " by session " .. tostring(ctx.bufnr), vim.log.levels.INFO)
   end
-  if request.action == "unobserve" and record and record.outcome == "succeeded" then
+  if request.action == "unobserve" and record.outcome == "succeeded" then
     local token = s.reverse[request.observation]
     if token then s:remove(token) end
   end
-  return operation_response(s, record, reserved), record, reserved
+  if reserved then settle_reservation(s, expire(s, record), reserved) end
+  return record, reserved and s.items[reserved] and reserved or nil
+end
+M.dispatch = dispatch
+
+local function submit(s, request, ctx)
+  local record, token = dispatch(s, request, ctx)
+  return operation_response(s, record, token), record, token
 end
 
 local function wait(ms, ctx)
@@ -639,6 +686,10 @@ local page_state_source = [[(() => {
 
 function M.call(name, input, ctx)
   M.validate(name, input)
+  if drive.names[name] then
+    assert(type(ctx) == "table", "straps-buff: Straps session context required")
+    return drive.call(name, input, ctx)
+  end
   input = vim.deepcopy(input)
   if name == "buff_inspect" or (name == "buff_operate" and input.action == "unobserve")
     or (name == "buff_export" and input.target and input.target.observation) then

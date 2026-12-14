@@ -24,6 +24,11 @@ end
 local Session = {}
 Session.__index = Session
 
+function Session:touch(token)
+  local item = self.items[token]
+  if item then item.created = now() end
+end
+
 function Session:remove(token)
   local item = self.items[token]
   if not item then return false end
@@ -64,6 +69,7 @@ function M.generation(value)
       for token, item in pairs(s.items) do
         if item.kind ~= "operation" and not item.reserved then s:remove(token) end
       end
+      s.current_tab = nil
     end
     s.generation = value
   end
@@ -72,8 +78,11 @@ end
 local function renew(item)
   if item.identity and item.kind ~= "operation" then item.created = now() end
 end
+local large = { snapshot = true, list = true, compact = true, text = true, page_lines = true }
+local capacities = { snapshot = limits.snapshots, compact = limits.snapshots, operation = limits.history,
+  result = limits.history, text = 1, page_lines = 1 }
 
-function Session:store(kind, value, identity)
+function Session:store(kind, value, identity, size)
   assert(not self.released, "straps-buff: session released")
   M.sweep()
   if identity and self.reverse[value] then
@@ -81,8 +90,9 @@ function Session:store(kind, value, identity)
     renew(self.items[existing])
     return existing
   end
-  local bytes = identity and 128 or kind == "result" and type(value) == "string" and #value or #encoded(value)
-  local maximum = (kind == "snapshot" or kind == "list") and limits.snapshot or kind == "result" and limits.result or limits.client
+  local bytes = size or identity and 128 or kind == "result" and type(value) == "string" and #value
+    or #encoded(value)
+  local maximum = large[kind] and limits.snapshot or kind == "result" and limits.result or limits.client
   assert(bytes <= maximum, "straps-buff: " .. kind .. " exceeds retention limit")
   if kind == "list" then
     local entries, reclaimed = {}, 0
@@ -100,7 +110,7 @@ function Session:store(kind, value, identity)
     end
     for index = 1, count do self:remove(entries[index].token) end
   end
-  local capacity = kind == "snapshot" and limits.snapshots or (kind == "operation" or kind == "result") and limits.history or nil
+  local capacity = capacities[kind]
   if capacity then
     local entries = {}
     for token, item in pairs(self.items) do
@@ -228,8 +238,11 @@ function M.get(bufnr, api)
   local previous = sessions[bufnr]
   local last_sequence = previous and previous.last_sequence or 0
   serial = serial + 1
-  local self = setmetatable({ prefix = "b" .. serial, items = {}, reverse = {}, bytes = 0,
-    next_token = 0, handle_count = 0, last_sequence = last_sequence, generation = generation,
+  local self = setmetatable({ prefix = "b" .. serial, items = {}, reverse = {}, forgotten = {}, bytes = 0,
+    next_token = 0, handle_count = 0, last_sequence = last_sequence, generation = generation, drive_refs = previous and previous.drive_refs,
+    seen_tabs = previous and previous.seen_tabs,
+    dialog_mark = previous and previous.dialog_mark,
+    tabs_unlisted = previous and previous.tabs_unlisted,
     client = api.client({ name = "straps:" .. bufnr, interaction = "noninteractive" }),
   }, Session)
   self.unsubscribe = self.client:on_observation_disposed(M.dispose_observation)
@@ -241,6 +254,42 @@ function M.get(bufnr, api)
     end })
   end
   return self
+end
+
+local TARGET_TEXT, TARGET_URL = 200, 2048
+
+local function cut(value, bytes)
+  if type(value) ~= "string" or #value <= bytes then return type(value) == "string" and value or nil end
+  return value:sub(1, bytes + vim.str_utf_start(value, bytes + 1))
+end
+
+function M.targets(bufnr, input)
+  local s = sessions[bufnr]
+  if not s or s.released or type(input) ~= "table" or type(input.target) ~= "table" then return nil end
+  s:sweep()
+  local out, tab, node = {}, input.target.tab, input.target.node
+  local item = type(tab) == "string" and s.items[tab] or nil
+  if item and item.kind == "tab" then
+    local ok, listed = pcall(s.client.inspect, s.client, { kind = "tabs" })
+    for _, row in ipairs(ok and type(listed) == "table" and type(listed.tabs) == "table" and listed.tabs or {}) do
+      if row.tab == item.value then out.tab = { handle = tab, url = cut(row.url, TARGET_URL), title = cut(row.title, TARGET_TEXT) } end
+    end
+  end
+  if not out.tab then return nil end
+  local newest, document = nil, input.target.document
+  for _, snapshot in pairs(type(node) == "string" and s.items or {}) do
+    local page = snapshot.kind == "snapshot" and snapshot.value.tab == tab and (document == nil or snapshot.value.document == document)
+    if page and type(snapshot.value.rows) == "table" and (not newest or snapshot.created > newest.created) then
+      for _, row in ipairs(snapshot.value.rows) do
+        if row.node == node then newest = { created = snapshot.created, row = row } end
+      end
+    end
+  end
+  if newest then
+    out.node = { handle = node, role = cut(newest.row.role, TARGET_TEXT), name = cut(newest.row.name, TARGET_TEXT),
+      url = cut(newest.row.url, TARGET_URL) }
+  end
+  return next(out) and out or nil
 end
 
 function M.release(bufnr)

@@ -1,3 +1,4 @@
+dofile((vim.env.STRAPS_ROOT or vim.env.STRAPS_BUFF_STRAPS_PATH or (vim.fn.getcwd() .. "/.deps/straps")) .. "/tests/helpers/route_stub.lua").install()
 local straps = require("straps").setup({ permission_review = "modal" })
 straps.config.session_dir = vim.fn.tempname()
 local registry = require("straps.registry")

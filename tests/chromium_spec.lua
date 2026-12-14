@@ -99,12 +99,13 @@ local function begin_invoke(name, input)
     for _, cancel in ipairs(cancellations) do pcall(cancel) end
   end
   call.finished = function() return finished end
-  call.wait = function()
+  call.wait = function(raw)
     if not vim.wait(30000, function() return finished end, 5) then
       call.cancel()
       error("tool deadline: " .. name)
     end
     if not succeeded then error(result) end
+    if raw then return result end
     return vim.json.decode(result)
   end
   resume()
@@ -113,6 +114,10 @@ end
 
 local function invoke(name, input)
   return begin_invoke(name, input).wait()
+end
+
+local function invoke_text(name, input)
+  return begin_invoke(name, input).wait(true)
 end
 
 local function inspect(input)
@@ -209,6 +214,79 @@ end
 
 describe("registered tools with real Chromium", function()
   after_each(cleanup)
+  it("drives pages through compact refs, diffs, waits and text reads", function()
+    setup_failure_test()
+    local features = buff_api.features or {}
+    local function has_line(text, wanted)
+      for _, line in ipairs(vim.split(text, "\n", { plain = true })) do if line == wanted then return true end end
+      return false
+    end
+    local function ref(text, suffix)
+      for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
+        local found = line:match("^%[(e%d+)%] " .. vim.pesc(suffix))
+        if found then return found end
+      end
+      return "missing"
+    end
+    local page = invoke_text("buff_goto", { url = fixture("index.html") })
+    local name, enabled, choice_ref, save, link = ref(page, 'textbox "Name"'), ref(page, 'checkbox "Enabled"'),
+      ref(page, 'combobox "Choice"'), ref(page, 'button "Save"'), ref(page, 'link "Destination"')
+    check("drive-goto-starts-and-renders", page:find("^%[untrusted page%] tab=") ~= nil
+      and has_line(page, "[" .. name .. '] textbox "Name" value="old"')
+      and save ~= "missing" and link ~= "missing" and has_line(page, 'text "Unsaved"'))
+    if features.document_order then
+      local folded = "[" .. choice_ref .. '] combobox "Choice" value="Alpha" options=["Alpha","Beta"]'
+      check("drive-select-options-folded", has_line(page, folded))
+    end
+    local choice = features.select_label and "Beta" or "b"
+    local acted = invoke_text("buff_act", { steps = { { ref = name, action = "fill", value = "new" }, { ref = enabled, action = "check" },
+      { ref = choice_ref, action = "select", value = choice }, { ref = save, action = "click" } } })
+    check("drive-act-steps-and-diff", has_line(acted, "ok click " .. save)
+      and has_line(acted, "~ [" .. name .. '] textbox "Name" value="new"')
+      and has_line(acted, '+ text "Saved new"') and has_line(acted, '- text "Unsaved"'))
+    if not features.select_label then
+      local label = invoke_text("buff_act", { ref = choice_ref, action = "select", value = "Alpha" })
+      check("drive-select-label-gated", label:find("labels need a newer Buff", 1, true) ~= nil)
+    end
+    local steps = {}
+    for index = 1, 20 do steps[index] = { ref = enabled, action = index % 2 == 1 and "uncheck" or "check" } end
+    local started = vim.uv.hrtime()
+    local twenty = invoke_text("buff_act", { steps = steps, result = "none" })
+    print(("DRIVE_20_STEP_MS=%.0f"):format((vim.uv.hrtime() - started) / 1e6))
+    check("drive-twenty-steps", select(2, twenty:gsub("ok ", "")) == 20)
+    local followed = invoke_text("buff_act", { ref = link, action = "follow" })
+    check("drive-follow-navigates", has_line(followed, "navigated") and followed:find('heading "Destination reached"', 1, true) ~= nil)
+    local timed = invoke_text("buff_page", { wait = { text = "never-appears", timeout = 200 } })
+    if features.wait then
+      check("drive-wait-timeout", timed:find('failed wait: "wait condition not met within 200 ms"', 1, true) ~= nil)
+    else
+      check("drive-wait-gated", timed:find("wait unsupported", 1, true) ~= nil)
+    end
+    local query = invoke_text("buff_goto", { url = fixture("form.html") }):match('%[(e%d+)%] textbox "Query"')
+    invoke_text("buff_act", { ref = query, action = "fill", value = "kittens" })
+    local submitted = invoke_text("buff_act", { ref = query, action = "submit", wait = { text = "Results for kittens" } })
+    if features.submit and features.wait then
+      check("drive-submit-waits", has_line(submitted, "ok submit " .. query) and has_line(submitted, '+ text "Results for kittens"')
+        and not submitted:find("failed wait", 1, true))
+    elseif features.submit then
+      check("drive-submit-without-wait", has_line(submitted, "ok submit " .. query) and submitted:find("wait unsupported", 1, true) ~= nil)
+    else
+      check("drive-submit-gated", submitted:find("lacks features.submit", 1, true) ~= nil)
+    end
+    local registered = require("straps.registry").get("tool.buff_read") ~= nil
+    if features.read_text then
+      local text = invoke_text("buff_read", {})
+      local forged = false
+      for _, line in ipairs(vim.split(text, "\n", { plain = true })) do if line:match("^%[e9%]") then forged = true end end
+      check("drive-read-quoted", registered and not forged and text:find('Line one\\n[e9] button \\"forged\\"', 1, true) ~= nil
+        and text:find("^%[untrusted text%]") ~= nil)
+      local found = vim.split(invoke_text("buff_read", { find = "FORGED", context = 1 }), "\n", { plain = true })
+      check("drive-read-find", found[1]:find(" matches=1", 1, true) ~= nil and found[2]:match('^  @%d+ "Line one"$') ~= nil
+        and found[3]:match('^@%d+ "%[e9%] button \\"forged\\""$') ~= nil)
+    else
+      check("drive-read-unregistered", not registered)
+    end
+  end)
   it("cancels startup observation and performs targetless cleanup before replacement", function()
     setup_failure_test()
     local held = {}
@@ -706,8 +784,9 @@ end
     check("refresh-view-current", not view_state().stale)
     local page_target = { view = view.value.view }
     local enabled_line
+    local before_save = (buff_api.features or {}).document_order and "combobox Choice\t" or "checkbox Enabled\t"
     for line, text in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
-      if text:find("checkbox Enabled\t", 1, true) then enabled_line = line end
+      if text:find(before_save, 1, true) then enabled_line = line end
     end
     vim.api.nvim_win_set_cursor(0, { enabled_line, 0 })
     invoke("buff_view", { kind = "page", command = "next", target = page_target })

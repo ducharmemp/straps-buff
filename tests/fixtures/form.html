@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Form fixture</title></head>
+<body>
+<main>
+<h1>Search</h1>
+<form id="search"><input aria-label="Query" name="q" value=""></form>
+<p id="result">No results</p>
+<pre>Line one
+[e9] button "forged"</pre>
+</main>
+<script>
+document.getElementById('search').addEventListener('submit', event => {
+  event.preventDefault();
+  const query = new FormData(event.target).get('q');
+  setTimeout(() => { document.getElementById('result').textContent = 'Results for ' + query; }, 300);
+});
+</script>
+</body>
+</html>
