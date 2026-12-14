@@ -1,10 +1,10 @@
-# Development
+# Contributing to straps-buff
 
-Contributors must run each spec in a separate Neovim process and retain Chromium's sandbox. The commands below describe verification procedures. The observed results section records completed checks and remaining platform limits.
+Contributors must run each spec in a separate Neovim process and retain Chromium's sandbox. The commands below describe verification procedures. The current status section records the latest results and remaining platform limits.
 
 ## Sources and shells
 
-The root flake pins nixpkgs inputs without a lockfile. The default shell selects Neovim from revision `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504`; `nvim-0_11` selects Neovim from `ac62194c3917d5f474c1a844b6fd6da2db95077d`. Each shell takes Neovim, LuaJIT busted and nlua from the same revision, because busted runs specs through nlua and nlua's shebang names its own revision's Neovim. Linux shells also provide Chromium. Probe `nlua -e 'print(tostring(vim.version()))' < /dev/null` in each shell before reporting version-specific acceptance; `nvim --version` alone does not show which Neovim runs the specs.
+The root flake pins its nixpkgs inputs by revision in `flake.nix`, and the tracked `flake.lock` records them. The default shell selects Neovim from revision `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504`; `nvim-0_11` selects Neovim from `ac62194c3917d5f474c1a844b6fd6da2db95077d`. Each shell takes Neovim, LuaJIT busted and nlua from the same revision, because busted runs specs through nlua and nlua's shebang names its own revision's Neovim. Linux shells also provide Chromium. Probe `nlua -e 'print(tostring(vim.version()))' < /dev/null` in each shell before reporting version-specific acceptance; `nvim --version` alone does not show which Neovim runs the specs.
 
 Install direnv on the host and enable its shell hook (`eval "$(direnv hook bash)"` for Bash, or `direnv hook zsh` through `eval` for Zsh). From the repository root, run `direnv allow` once. `.envrc` loads the default flake shell and prepares pinned dependencies. Nix, direnv's host hook, and checkout authorization must exist before automatic entry; the development shell also supplies the direnv executable.
 
@@ -59,7 +59,7 @@ nix build path:.#default --no-link --no-write-lock-file
 
 The flake defines unit checks for both Neovim inputs, with isolated HOME and XDG directories. Each check runs specs in separate processes and excludes `tests/chromium_spec.lua`. These checks fail when no unit specs exist. They do not replace the real-browser development-shell suite.
 
-Run the fetched Buff dependency's full per-file suite using the root shell's tools:
+Run the fetched buff.nvim dependency's full per-file suite using the root shell's tools:
 
 ```sh
 nix develop path:. --no-write-lock-file --command bash -c 'cd .deps/buff && fail=0; for spec in tests/*_spec.lua; do BUFF_REQUIRE_CHROME=1 busted "$spec" || fail=1; done; exit "$fail"'
@@ -68,7 +68,7 @@ nix develop path:.#nvim-0_11 --no-write-lock-file --command bash -c 'cd .deps/bu
 
 To verify a coordinated Straps core change, set `STRAPS_ROOT` to the changed checkout after `--command`, for example `--command env STRAPS_ROOT=/absolute/path/to/straps bash -c '...'`. The shell's default points to the pinned upstream input. Run the focused setup and permission specs and both full adapter suites against the changed core.
 
-The published pins do not support screenshots. For screenshot acceptance, use local checkouts with screenshot support and require the feature in both shells (replace the two absolute paths):
+The pinned buff.nvim revision does not support screenshots. For screenshot acceptance, use local checkouts with screenshot support and require the feature in both shells (replace the two absolute paths):
 
 ```sh
 for shell in path:. path:.#nvim-0_11; do
@@ -86,7 +86,7 @@ for shell in path:. path:.#nvim-0_11; do
 done
 ```
 
-`BUFF_REQUIRE_SCREENSHOT=1` fails the Chromium spec if Buff does not advertise screenshot support. If it does, the spec registers screenshot support before opening a Straps session and checks the model suggestion, the human's independent `:StrapsCaptureBrowser` selection, and send confirmation against local fixture pages. The test replaces the provider transport; no request leaves the test process.
+`BUFF_REQUIRE_SCREENSHOT=1` fails the Chromium spec if buff.nvim does not advertise screenshot support. If it does, the spec registers screenshot support before opening a Straps session and checks the model suggestion, the human's independent `:StrapsCaptureBrowser` selection, and send confirmation against local fixture pages. The test replaces the provider transport; no request leaves the test process.
 
 ## Platform acceptance
 
@@ -96,23 +96,15 @@ The flake declares `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin`. Evalua
 nix flake check path:. --all-systems --no-build --no-write-lock-file
 ```
 
-Runtime acceptance requires a machine for each platform. On each machine, run both root per-file commands and both Buff per-file commands above, then run the package checks and build. On macOS, set `BUFF_CHROME` to the installed Chrome executable for both shells. Keep the sandbox enabled. Record the architecture, Neovim version, Chrome version, and full test outcomes. A derivation evaluation or a package build does not establish browser runtime acceptance.
+Runtime acceptance requires a machine for each platform. On each machine, run both root per-file commands and both buff.nvim per-file commands above, then run the package checks and build. On macOS, set `BUFF_CHROME` to the installed Chrome executable for both shells. Keep the sandbox enabled. Record the architecture, Neovim version, Chrome version, and full test outcomes. A derivation evaluation or a package build does not establish browser runtime acceptance.
 
 The current verification host is `x86_64-linux`; `nix config show builders` returned no configured remote builders. `aarch64-linux` and `aarch64-darwin` runtime acceptance require additional execution environments.
 
-## Observed results
+## Current status
 
-On 2026-12-13, after the flake change that takes busted and nlua from each shell's own revision, `x86_64-linux` runs passed every root spec on Neovim 0.12.6 and 0.11.5, confirmed with `nlua` in each shell, with local Straps and Buff checkouts (`drive_spec` 147 tests). With the pinned dependencies every root spec passed except `permissions_spec`, which fails to load because the pinned Straps has no `tests/helpers/route_stub.lua`; the error names the `STRAPS_ROOT` store path in the dev shell, and `.deps/straps` lacks the file too. Before that change the `nvim-0_11` shell and the `unit-tests-0_11` check ran every spec on Neovim 0.12.6, so earlier results labelled 0.11.5, including the 2026-11-06 results below and an earlier `chromium_spec` failure reported for 0.11.5, ran on 0.12.6. All eighteen local Buff specs passed in separate processes on Neovim 0.12.7 after the transport changes that replace lone surrogate escapes in replies and the events Buff reads and drop other events that fail to decode. All eighteen also passed on Neovim 0.11.5 after Buff counted a tab row as deleted when its extmark is empty or inverted: Neovim 0.11.5 does not set `invalid` on a whole-line extmark whose line is deleted or replaced, and before that change `ui_spec` and `buffers_spec` failed there. All 846 `drive_spec` assertions fired when inverted one at a time with `STRAPS_BUFF_INVERT`: each inverted run reported `COUNTERFACTUAL=N` for its selected assertion. `startup-stop-removes-process-profile` and `failure-test-cleanup` used to fail when several `chromium_spec` runs shared the host: six parallel local runs failed 5 of 12 times. Buff deleted the profile when Chromium's main process exited, and Chromium's helper processes then wrote cache and network-state files into it again. Buff now starts Chromium in its own process group and deletes the profile after the group is empty; six parallel local runs then passed 12 of 12. In the final pass every spec run passed except the pinned `permissions_spec` load failure. The pinned `chromium_spec` runs 8 tests and the local one 9 because the screenshot test needs `features.screenshot`, which the pinned Buff does not report. Browser runs used Chromium 156.0.8078.47 without disabling its sandbox.
+On `x86_64-linux`, every root spec passed on Neovim 0.12.6 and 0.11.5 (confirmed with `nlua` in each shell) with local Straps and buff.nvim checkouts at the time of that run. With the pinned dependencies, `permissions_spec` passes (9 successes), and the pinned `chromium_spec` runs 9 tests instead of 10 because the pinned buff.nvim lacks `features.screenshot`. A Chromium cleanup assertion error that appeared in earlier baseline runs has no verified cause. An `aarch64-darwin` host passed the root specs on Neovim 0.12.6 with Google Chrome 158 and its sandbox enabled, without the buff.nvim suite, package checks or build; full `aarch64-darwin` and `aarch64-linux` runtime acceptance is not complete.
 
-On 2026-11-06, `x86_64-linux` runs passed all four root specs on Neovim 0.12.6 and 0.11.5: adapter, permissions, session, and real Chromium. All fifteen patched Buff specs passed in separate processes on both versions. Browser runs required Chromium and used Chromium 156.0.8078.47 without disabling its sandbox. Added assertions received selected-failure counterfactual checks on both inputs, followed by restored passing runs. Separate fresh code and documentation reviews found no remaining findings after fixes.
-
-Host flake checks and the adapter package build passed. All declared platform derivations evaluated with `--all-systems --no-build`; that evaluation established neither non-host builds nor runtime behavior. A later request to repeat that evaluation was denied and was not retried. `aarch64-linux` and `aarch64-darwin` runtime acceptance remain blocked by unavailable execution environments. That run preceded the published dependency pins now recorded in `flake.nix`.
-
-The dependency-fetch change fetched Buff `45ad0cb763138be7eeb03436bd34f0add7036257` and Straps `7396033c8f3b59d0664a030e5cbd6457e77e9ef7` from their upstream sources. Local copies matched the Nix inputs. Fetch fixtures passed all 23 assertion inversions and a restored run. Host flake checks and the package build passed. Both root Neovim suites passed; the first default-shell run reported a Chromium cleanup error, while its subsequent full rerun passed. The cleanup failure's cause remains unverified.
-
-The direnv/devshell change passed real isolated entry tests for both shells, standard direnv loading and missing-dependency repair, and failure tests proving that neither shell nor direnv commands run after preparation failure. The ensure fixture passed all 24 selected assertion inversions; the fetch fixture passed all 23. Host flake checks and the package build passed. Both root suites passed; one baseline run reported the existing Chromium cleanup assertion error before a full rerun passed. Its cause remains unverified. The working checkout's `.envrc` was not authorized during these tests.
-
-On 2026-12-04, the idle-expiry, inline-result, `delay_ms`/`poll_ms`, and `buff_page_state` change passed all seven root specs in separate processes on an `aarch64-darwin` host, on Neovim 0.12.6 and 0.11.5, with `BUFF_CHROME` set to Google Chrome 158.0.8127.108 and its sandbox enabled. Every new assertion in the adapter, session, and permissions specs failed under `STRAPS_BUFF_INVERT`, and every new Chromium check failed under `BUFF_COUNTERFACTUAL`, before restored passing runs. Reverting each page-state fix (autocomplete token matching, revealed-password detection, surrogate handling) failed its Chromium check. The fetched Buff suite, package checks, and package build were not run for this change.
+Known issue: against the sibling `../straps` checkout (`STRAPS_ROOT=/absolute/path/to/straps`), `tests/setup_spec.lua` fails with 1 error, `straps.registry.define: tool.buff_operate: declare exactly one of capability or capability_resolver`, because the spec's collision test (`tests/setup_spec.lua:22`) defines `tool.buff_operate` without either field and current Straps core rejects that definition. Fixing the spec is a separate code change. With the development shell's default `STRAPS_ROOT` (the pinned Straps input), `setup_spec` passes (5 successes).
 
 ## Change acceptance
 
@@ -136,4 +128,4 @@ nix develop path:. --no-write-lock-file --command env BUFF_REQUIRE_CHROME=1 BUFF
 
 Run restored focused tests and both full per-file commands after counterfactual checks. To repeat a focused or inversion command on the baseline shell, use `path:.#nvim-0_11` in place of `path:.`.
 
-Keep README.md, DESIGN.md, and doc/straps-buff.txt consistent with implemented schemas and behavior. Code and documentation receive separate fresh reviews. Source inspection establishes what the implementation declares; runtime tests must establish its behavior before release. Keep pinned dependency revisions and unverified platforms visible. Record observed test results separately from verification procedures. Unexpected backend disconnect invalidates browser resources while preserving operation history and sequence counters. Do not create commits, tags, branches, or lockfiles as part of verification.
+Behavior changes go in `doc/straps-buff.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases. Record schema changes in DESIGN.md too. Code and documentation receive separate fresh reviews. Source inspection establishes what the implementation declares; runtime tests must establish its behavior before release. Keep pinned dependency revisions and unverified platforms visible. Keep the current status section to the latest results; do not add dated test logs. Unexpected backend disconnect invalidates browser resources while preserving operation history and sequence counters. Do not create commits, tags, branches, or lockfiles as part of verification.
