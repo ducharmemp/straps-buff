@@ -55,11 +55,11 @@ local function capture_transport(hold_version)
   end)
 end
 
-local function check(name, condition)
+local function check(name, condition, detail)
   checks[#checks + 1] = name
   if vim.env.BUFF_CHECK_LIST == "1" then print("CHECK " .. name) end
   if vim.env.BUFF_COUNTERFACTUAL == name then condition = not condition end
-  assert(condition, "CHECK " .. name)
+  assert(condition, "CHECK " .. name .. (detail and "\n" .. detail or ""))
 end
 
 local function begin_invoke(name, input)
@@ -228,12 +228,16 @@ describe("registered tools with real Chromium", function()
       end
       return "missing"
     end
+    local started = vim.uv.hrtime()
     local page = invoke_text("buff_goto", { url = fixture("index.html") })
+    if page:find("failed start", 1, true) then
+      page = page .. (" after %.3fs\n%s"):format((vim.uv.hrtime() - started) / 1e9, transports[1] and transports[1].stderr or "no transport")
+    end
     local name, enabled, choice_ref, save, link = ref(page, 'textbox "Name"'), ref(page, 'checkbox "Enabled"'),
       ref(page, 'combobox "Choice"'), ref(page, 'button "Save"'), ref(page, 'link "Destination"')
     check("drive-goto-starts-and-renders", page:find("^%[untrusted page%] tab=") ~= nil
       and has_line(page, "[" .. name .. '] textbox "Name" value="old"')
-      and save ~= "missing" and link ~= "missing" and has_line(page, 'text "Unsaved"'))
+      and save ~= "missing" and link ~= "missing" and has_line(page, 'text "Unsaved"'), page)
     if features.document_order then
       local folded = "[" .. choice_ref .. '] combobox "Choice" value="Alpha" options=["Alpha","Beta"]'
       check("drive-select-options-folded", has_line(page, folded))

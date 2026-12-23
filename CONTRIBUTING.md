@@ -104,8 +104,6 @@ The current verification host is `x86_64-linux`; `nix config show builders` retu
 
 On `x86_64-linux`, every root spec passed on Neovim 0.12.6 and 0.11.5 (confirmed with `nlua` in each shell) with local Straps and buff.nvim checkouts at the time of that run. With the pinned dependencies, `permissions_spec` passes (9 successes), and the pinned `chromium_spec` runs 9 tests instead of 10 because the pinned buff.nvim lacks `features.screenshot`. A Chromium cleanup assertion error that appeared in earlier baseline runs has no verified cause. An `aarch64-darwin` host passed the root specs on Neovim 0.12.6 with Google Chrome 158 and its sandbox enabled, without the buff.nvim suite, package checks or build; full `aarch64-darwin` and `aarch64-linux` runtime acceptance is not complete.
 
-Known issue: against the sibling `../straps` checkout (`STRAPS_ROOT=/absolute/path/to/straps`), `tests/setup_spec.lua` fails with 1 error, `straps.registry.define: tool.buff_operate: declare exactly one of capability or capability_resolver`, because the spec's collision test (`tests/setup_spec.lua:22`) defines `tool.buff_operate` without either field and current Straps core rejects that definition. Fixing the spec is a separate code change. With the development shell's default `STRAPS_ROOT` (the pinned Straps input), `setup_spec` passes (5 successes).
-
 ## Change acceptance
 
 Assert observable effects, including model-origin Straps permission decisions. A direct registry call does not test tool admission. For every new assertion, invert its condition, observe failure, restore it, and rerun. Run the full suites after fixes. Report skipped tests and unavailable platforms as unverified.

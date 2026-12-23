@@ -282,7 +282,7 @@ does not authorize the tool.
 To capture a page:
 1. Take a buff.nvim snapshot of the desired tab. The picker lists only tabs
    with a current snapshot.
-2. Use an idle, non-contextual Straps session with a PNG-capable provider.
+2. Use an idle Straps session with a PNG-capable provider.
 3. Write the request in a single trailing user block and leave the composer
    empty.
 4. Run `:StrapsCaptureBrowser` and select the document.
