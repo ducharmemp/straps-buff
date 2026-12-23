@@ -258,23 +258,66 @@ end
 
 local TARGET_TEXT, TARGET_URL = 200, 2048
 
-local function cut(value, bytes)
-  if type(value) ~= "string" or #value <= bytes then return type(value) == "string" and value or nil end
-  return value:sub(1, bytes + vim.str_utf_start(value, bytes + 1))
+local cut = require("straps-buff.label")
+
+local function listed_tabs(s)
+  local ok, listed = pcall(s.client.inspect, s.client, { kind = "tabs" })
+  return ok and type(listed) == "table" and type(listed.tabs) == "table" and listed.tabs or {}
 end
 
-function M.targets(bufnr, input)
-  local s = sessions[bufnr]
-  if not s or s.released or type(input) ~= "table" or type(input.target) ~= "table" then return nil end
-  s:sweep()
-  local out, tab, node = {}, input.target.tab, input.target.node
-  local item = type(tab) == "string" and s.items[tab] or nil
-  if item and item.kind == "tab" then
-    local ok, listed = pcall(s.client.inspect, s.client, { kind = "tabs" })
-    for _, row in ipairs(ok and type(listed) == "table" and type(listed.tabs) == "table" and listed.tabs or {}) do
-      if row.tab == item.value then out.tab = { handle = tab, url = cut(row.url, TARGET_URL), title = cut(row.title, TARGET_TEXT) } end
+local function tab_label(rows, identity, handle)
+  for _, row in ipairs(rows) do
+    if identity ~= nil and row.tab == identity then
+      return { handle = handle, url = cut(row.url, TARGET_URL), title = cut(row.title, TARGET_TEXT) }
     end
   end
+end
+
+local function named_tab(s, rows, handle)
+  local item = type(handle) == "string" and s.items[handle] or nil
+  if item and item.kind == "tab" then return tab_label(rows, item.value, handle), item.value end
+end
+
+local function current_tab(s, rows)
+  local label, identity = tab_label(rows, s.current_tab), s.current_tab
+  if not label and #rows == 1 then label, identity = tab_label(rows, rows[1].tab), rows[1].tab end
+  if not label then return nil end
+  label.handle, label.current = s.reverse[identity], true
+  return label, identity
+end
+
+local function compact_targets(s, input, drive)
+  local rows, tab, identity = listed_tabs(s), nil, nil
+  if input.tab ~= nil then tab, identity = named_tab(s, rows, input.tab)
+  elseif input.new_tab ~= true then tab, identity = current_tab(s, rows) end
+  if not tab then return nil end
+  local labels = {}
+  for _, item in pairs(s.items) do
+    if item.kind == "compact" and item.value.tab == identity then labels = item.value.labels end
+  end
+  local nodes, seen = {}, {}
+  local steps = type(input.steps) == "table" and input.steps or { input }
+  for _, step in ipairs(steps) do
+    local ref = type(step) == "table" and type(step.ref) == "string" and step.ref or nil
+    local label = ref and not seen[ref] and labels[drive.ref_number(ref)]
+    if label then
+      seen[ref] = true
+      nodes[#nodes + 1] = { handle = ref, role = cut(label.role, TARGET_TEXT), name = cut(label.name, TARGET_TEXT),
+        url = cut(label.url, TARGET_URL) }
+    end
+  end
+  return { tab = tab, nodes = #nodes > 0 and nodes or nil }
+end
+
+function M.targets(bufnr, input, name)
+  local s = sessions[bufnr]
+  if not s or s.released or type(input) ~= "table" then return nil end
+  s:sweep()
+  local drive = require("straps-buff.drive")
+  if name ~= nil and drive.names[name] then return compact_targets(s, input, drive) end
+  if type(input.target) ~= "table" then return nil end
+  local out, tab, node = {}, input.target.tab, input.target.node
+  out.tab = named_tab(s, listed_tabs(s), tab)
   if not out.tab then return nil end
   local newest, document = nil, input.target.document
   for _, snapshot in pairs(type(node) == "string" and s.items or {}) do

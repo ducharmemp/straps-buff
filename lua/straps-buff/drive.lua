@@ -60,6 +60,8 @@ local dropped_roles = { RootWebArea = true, MenuListPopup = true, ListMarker = t
 local NAME_BYTES, URL_BYTES, OPTIONS = 160, 120, 20
 local PAGE_LIMIT, DIFF_LIMIT, READ_LIMIT = 120, 120, 8000
 local STATE_LIMIT = limits.snapshot - 4096
+local LABEL_NAME_BYTES, LABEL_URL_BYTES = 200, 2048
+local label_text = require("straps-buff.label")
 local NEW_TAB_NOTES, OPEN_TAB_ADVICE, NOTE_BYTES = 5, 5, 256
 local URL_SCHEMES = {}
 for _, scheme in ipairs({ "about", "blob", "chrome", "data", "file", "mailto", "tel", "view-source" }) do
@@ -341,6 +343,7 @@ local function entries_of(rows, ordered, page_url)
     entry.line = render_line(row, entry.options, base, page)
     if #entry.options > 0 then entry.short = render_line(row, nil, base, page) else entry.options = nil end
     entry.role, entry.unfillable, entry.plain = row.role, unfillable(row), entry.line
+    entry.url = label_text(row.url, LABEL_URL_BYTES)
     entry.unlocked = row.disabled and render_line(vim.tbl_extend("force", row, { disabled = false }), entry.options, base, page)
       or entry.line
     entry.locked = row.disabled and "disabled" or row.readonly and "read-only" or nil
@@ -393,7 +396,7 @@ local function store_state(s, previous, snapshot, tab, page_url, title)
   local next_ref = s.drive_refs or 0
   local inherited = same and rerendered(previous, entries) or {}
   local remembered, stored_refs = same and previous.remembered or {}, {}
-  local by_node, by_ref, rows, unfillable_refs, locked, unfollowable, roles, unlocked = {}, {}, {}, {}, {}, {}, {}, {}
+  local by_node, by_ref, rows, unfillable_refs, locked, unfollowable, roles, unlocked, labels = {}, {}, {}, {}, {}, {}, {}, {}, {}
   local bytes, truncated = 256, false
   for _, entry in ipairs(entries) do
     local ref
@@ -402,7 +405,7 @@ local function store_state(s, previous, snapshot, tab, page_url, title)
       if not ref then next_ref = next_ref + 1; ref = next_ref end
     end
     local line = ref and ("[e" .. ref .. "] " .. entry.line) or entry.line
-    local size = #line + 64 + (ref and 32 or 0)
+    local size = #line + 64 + (ref and 32 + #(entry.url or "") or 0)
     for _, option in ipairs(entry.options or {}) do size = size + #option + 16 end
     if bytes + size > STATE_LIMIT then truncated = true; break end
     bytes = bytes + size
@@ -410,6 +413,7 @@ local function store_state(s, previous, snapshot, tab, page_url, title)
       by_node[entry.key], by_ref[ref], stored_refs[ref] = ref, entry.key, true
       unfillable_refs[ref], locked[ref], unfollowable[ref] = entry.unfillable or nil, entry.locked, entry.unfollowable
       roles[ref], unlocked[ref] = entry.role, entry.unlocked
+      labels[ref] = { role = entry.role, name = label_text(entry.name, LABEL_NAME_BYTES), url = entry.url }
     end
     rows[#rows + 1] = { key = entry.key, ref = ref, line = line, plain = entry.plain, options = entry.options, role = entry.role,
       short = entry.short and (ref and ("[e" .. ref .. "] " .. entry.short) or entry.short) }
@@ -418,6 +422,7 @@ local function store_state(s, previous, snapshot, tab, page_url, title)
   s.drive_refs = next_ref
   local state = { tab = tab, browser = snapshot.browser, document = snapshot.document, rows = rows, by_node = by_node, by_ref = by_ref,
     unfillable = unfillable_refs, locked = locked, unfollowable = unfollowable, roles = roles, unlocked = unlocked,
+    labels = labels,
     truncated = truncated, total = #entries, url = page_url, title = title, serial = state_serial, inherited = inherited, known = {} }
   for _, row in ipairs(rows) do state.known[row.key] = true end
   state.remembered = {}
@@ -1053,6 +1058,7 @@ end
 local function ref_number(ref)
   return tonumber(ref:lower():match("^%[?e(%d+)%]?$") or "")
 end
+M.ref_number = ref_number
 
 local fitting_roles = { fill = { textbox = true, searchbox = true, spinbutton = true, combobox = true },
   check = { checkbox = true }, uncheck = { checkbox = true }, select = { combobox = true, listbox = true } }

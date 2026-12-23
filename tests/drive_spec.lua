@@ -4356,3 +4356,53 @@ it("searches with Neovim's default cpoptions, reports a failure, and restores th
     "a failed search with cpoptions S is an error: " .. tostring(failure))
   check(seen == cpoptions .. "S" and fired == 0, "cpoptions comes back unchanged without OptionSet: " .. seen .. " " .. fired)
 end)
+
+it("reports the tab and every element a compact call names, from cached state", function()
+  local function targets(name, input) return sessions.targets(buffer, input, name) end
+  mock.rows[#mock.rows + 1] = row("Long", { role = "link", name = string.rep("n", 300), url = "https://site.test/" .. string.rep("u", 3000) })
+  local page = call("buff_page", {})
+  local token = page:match("tab=(b%d+:tab:%d+)")
+  local requests = #mock.calls
+  local click = targets("buff_act", { ref = "e3", action = "click" })
+  check(click.tab.url == "https://site.test/a" and click.tab.title == "Site", "the current tab's page is reported when no tab is given")
+  check(click.tab.current == true, "the current tab is marked as current")
+  check(click.tab.handle == token, "the current tab carries its session token")
+  check(#click.nodes == 1 and vim.deep_equal(click.nodes[1], { handle = "e3", role = "button", name = "Save" }),
+    "a ref resolves to its role and name: " .. vim.inspect(click.nodes))
+  local steps = targets("buff_act", { tab = token, steps = { { ref = "[e4]", action = "follow" }, { ref = "e1", action = "fill", value = "x" },
+    { ref = "e1", action = "submit" }, { ref = "e99", action = "click" } } })
+  check(steps.tab.current == nil and steps.tab.handle == token, "a named tab is not marked as current")
+  check(#steps.nodes == 2, "each step's ref is reported once and an unknown ref is left out: " .. vim.inspect(steps.nodes))
+  check(vim.deep_equal(steps.nodes[1], { handle = "[e4]", role = "link", name = "Docs", url = "https://site.test/docs" }),
+    "a link carries the handle as written and its whole URL: " .. vim.inspect(steps.nodes[1]))
+  check(steps.nodes[2].handle == "e1" and steps.nodes[2].role == "textbox", "the second step's element follows the first")
+  local long = targets("buff_act", { ref = "e6", action = "follow" }).nodes[1]
+  check(long.name == string.rep("n", 168) .. " (132 more bytes)", "a cut name states the bytes left out: " .. long.name)
+  check(#long.url <= 2048 and long.url:match("^https://site%.test/u+ %(%d+ more bytes%)$") ~= nil, "a cut URL states the bytes left out")
+  check(targets("buff_page", {}).nodes == nil and targets("buff_page", {}).tab.handle == token, "a call without refs reports the tab alone")
+  check(targets("buff_goto", { url = "https://x.test/", new_tab = true }) == nil, "a call that opens its own tab reports no current tab")
+  check(targets("buff_act", { tab = "b1:tab:999", ref = "e3", action = "click" }) == nil, "an unknown tab reports nothing")
+  check(targets("buff_operate", { ref = "e3" }) == nil and sessions.targets(buffer, { ref = "e3" }) == nil,
+    "refs are read for compact tools only")
+  mock.tabs[2] = { tab = other_tab, url = "https://other.test/", title = "Other" }
+  check(targets("buff_act", { ref = "e3", action = "click" }).tab.url == "https://site.test/a", "the current tab stays the target with two tabs open")
+  local other_token = sessions.get(buffer, package.loaded["buff.api"]):store("tab", other_tab, true)
+  local crossed = targets("buff_act", { tab = other_token, ref = "e3", action = "click" })
+  check(crossed.tab.url == "https://other.test/", "the named tab is reported instead of the current one")
+  check(crossed.nodes == nil, "a ref from another tab's page does not resolve")
+  mock.tabs = { mock.tabs[2] }
+  local fallback = targets("buff_act", { ref = "e3", action = "click" })
+  check(fallback.tab.url == "https://other.test/" and fallback.nodes == nil, "the only open tab is the target after the current tab closed")
+  mock.tabs = {}
+  check(targets("buff_act", { ref = "e3", action = "click" }) == nil, "nothing is reported when no tab is open")
+  mock.tabs_error = "no browser"
+  check(targets("buff_act", { ref = "e3", action = "click" }) == nil, "nothing is reported when the tab list fails")
+  check(#mock.calls == requests, "resolving targets submits no browser request")
+end)
+
+it("resolves targets through fn.browser_targets for the tool the call names", function()
+  require("straps-buff").setup()
+  call("buff_page", {})
+  local found = require("straps.registry").call("fn.browser_targets", buffer, { ref = "e3", action = "click" }, "buff_act")
+  check(found ~= nil and found.nodes[1].name == "Save", "the registry entry passes the tool name on")
+end)

@@ -5,7 +5,7 @@
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
 
   inputs.buff = { url = "github:ducharmemp/buff.nvim/f1bdd8eb5930eade7de888ae3431eafd0ad126b7"; flake = false; };
-  inputs.straps = { url = "github:ducharmemp/straps/57b3018e0c0699e8fcc73c31e8903d26d2d08e58"; flake = false; };
+  inputs.straps = { url = "github:ducharmemp/straps/0661ca84d55e30cc49cc1b3edf868ccc88cd671e"; flake = false; };
 
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";

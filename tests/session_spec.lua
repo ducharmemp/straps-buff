@@ -323,11 +323,11 @@ it("reports the current page of a tab handle and the newest label of a node hand
     { tab = {}, url = "https://other.example/", title = "Other" } } }
   local found = sessions.targets(buffer, { target = { tab = handle } })
   check(found.tab.handle == handle, "tab handle not echoed")
-  check(found.tab.url == "https://bank.example/" .. string.rep("a", 2048 - #"https://bank.example/"), "url not cut to 2048 bytes")
-  check(found.tab.title == string.rep("t", 200), "title not cut to 200 bytes")
-  listed.tabs[1].title = string.rep("€", 100)
+  check(#found.tab.url <= 2048 and found.tab.url:match("^https://bank%.example/a+ %(%d+ more bytes%)$") ~= nil, "url cut without a mark")
+  check(#found.tab.title <= 200 and found.tab.title:match("^t+ %(%d+ more bytes%)$") ~= nil, "title cut without a mark")
+  listed.tabs[1].title = "x" .. string.rep("€", 100)
   local multibyte = sessions.targets(buffer, { target = { tab = handle } }).tab.title
-  check(multibyte == string.rep("€", 66), "multibyte title not cut at a character boundary within 200 bytes")
+  check(multibyte == "x" .. string.rep("€", 55) .. " (135 more bytes)", "multibyte title not cut at a character boundary: " .. multibyte)
   check(found.node == nil, "node reported without a node handle")
   local function page(rows, tab_handle, document) return { tab = tab_handle, document = document, rows = rows } end
   local old = s:store("snapshot", page({ { node = "n1", role = "button", name = "Save" } }, handle, "d1"))

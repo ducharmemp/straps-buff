@@ -48,7 +48,7 @@ visible and you can watch the agent work.
 
 - Neovim 0.11 or 0.12 with LuaJIT.
 - Straps (https://github.com/ducharmemp/straps). The development pin is
-  revision `57b3018e0c0699e8fcc73c31e8903d26d2d08e58`.
+  revision `0661ca84d55e30cc49cc1b3edf868ccc88cd671e`.
 - buff.nvim (https://github.com/ducharmemp/buff.nvim) revision
   `f1bdd8eb5930eade7de888ae3431eafd0ad126b7`, which provides Buff API v1.
 - Chromium or Chrome with its sandbox enabled.
@@ -225,10 +225,9 @@ tools: |straps-buff-compact|.
 ==============================================================================
 6. ADMISSION AND SHARED BROWSER                      *straps-buff-permissions*
 
-straps-buff adds `browser` to
-Straps' grantable categories through `fn.capability`; core does not define
-that category or browser policy. Existing categories and tool classification
-remain unchanged. Repeated setup preserves the classifier when `browser` is
+straps-buff adds `browser` to the grantable categories that `fn.capability`
+lists; core does not define that category or browser policy. Existing
+categories and tool classification remain unchanged. Repeated setup preserves the classifier when `browser` is
 already registered. Use |:StrapsAuto| browser to grant browser tools to a
 session.
 
@@ -245,17 +244,25 @@ or evaluate JavaScript. Use an admitted operation to obtain fresh browser
 data.
 
 fn.browser_targets          *fn.browser_targets* *straps-buff-browser-targets*
-Setup also defines `fn.browser_targets(bufnr, input)`. For the tab and node
-handles in `input.target`, it returns the tab's current `url` and `title` and
-the node's `role`, `name` and `url` from the newest retained snapshot that
-lists the node. It reads the session's handles and snapshots and buff.nvim's
-cached tab list, without starting a browser or taking a snapshot. In the
-classifier's auto mode (|straps-classifier-auto|), which differs from
+Setup also defines `fn.browser_targets(bufnr, input, name)`, where `name` is
+the tool the input belongs to. For the tab and node handles in
+`input.target`, it returns the tab's current `url` and `title` in `tab` and
+the node's `role`, `name` and `url`, from the newest retained snapshot that
+lists the node, in `node`. For `buff_goto`, `buff_page`, `buff_act` and
+`buff_read`, it returns the tab that `tab` names in `tab`, and the `role`,
+`name` and `url` of each element that `ref` and `steps[].ref` name, from that
+tab's latest compact page, in `nodes`. When such a call names no tab, `tab` is
+the session's current tab, or the only open tab, with `current = true`;
+`buff_goto` with `new_tab` has none. The fn reads the session's handles,
+snapshots and compact pages and buff.nvim's cached tab list, without starting
+a browser or taking a snapshot.
+
+In the classifier's auto mode (|straps-classifier-auto|), which differs from
 `:StrapsAuto` grants (|straps-auto|), straps-classifier sends these values
-with browser calls that target a tab or node, so its judge can tell which page
-a handle refers to. A handle that is
-expired, released or unknown, or whose tab is closed, is left out, and the
-classifier then sends no target values for that call.
+with every browser call, so its judge can tell which page and element a handle
+refers to. A handle that is expired, released or unknown, or whose tab is
+closed, is left out, and the classifier then tells its judge that the handle
+did not resolve.
 
 ==============================================================================
 7. CONFIGURATION AND SCREENSHOTS                          *straps-buff-config*
@@ -343,8 +350,9 @@ codes, and dialog answering. With those pins:
   `new-password` or `cc-*`.
 - With straps-classifier installed, `fn.browser_targets` supplies tab URLs and
   titles, and node roles, names and URLs, which the classifier sends to its
-  judge in the classifier's auto mode, with browser calls that target a tab
-  or node (|straps-buff-browser-targets|, |straps-classifier-disclosure|).
+  judge in the classifier's auto mode, with browser calls that name a tab or
+  page element or act on the current tab (|straps-buff-browser-targets|,
+  |straps-classifier-disclosure|).
   straps-suite turns that mode on. It is the classifier's `best_effort.auto`
   setting and differs from `:StrapsAuto` grants (|straps-auto|).
 - `:StrapsCaptureBrowser` sends a page image to the session's provider only

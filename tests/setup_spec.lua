@@ -27,6 +27,13 @@ it("validates collisions before adding a category", function()
   registry.remove("tool.buff_operate")
 end)
 
+it("adds its category without replacing the default classifier", function()
+  if not registry.add_category then return pending("this Straps has no registry.add_category") end
+  plugin.setup()
+  check(registry.is_default("fn.capability"), "setup replaced the default classifier")
+  check(vim.tbl_contains(registry.call("fn.capability"), "browser"), "browser category not listed")
+end)
+
 it("preserves a custom classifier and its retained category array", function()
   _G.buff_setup_categories = { "edit", "custom" }
   registry.define({ name = "fn.capability", kind = "fn", source = [==[

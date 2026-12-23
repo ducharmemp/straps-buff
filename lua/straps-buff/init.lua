@@ -43,6 +43,9 @@ function M.setup(options)
   if screenshot and not installed["tool.buff_screenshot"] then
     require("straps.images").register_command("StrapsCaptureBrowser", "browser", screenshot.capture)
   end
+  if registry.add_category and not vim.tbl_contains(registry.call("fn.capability"), "browser") then
+    registry.add_category("browser")
+  end
   if not vim.tbl_contains(registry.call("fn.capability"), "browser") then
     registry.define({ name = "fn.capability", kind = "fn",
       doc = "Delegate tool classification and add the browser grantable category.",
@@ -69,9 +72,10 @@ end
   end
   if not installed["fn.browser_targets"] then
     registry.define({ name = "fn.browser_targets", kind = "fn",
-      doc = "(bufnr, input) -> { tab = { handle, url, title }?, node = { handle, role, name, url }? } or nil,"
-        .. " from this session's cached Buff state.",
-      source = 'return function(bufnr, input) return require("straps-buff.session").targets(bufnr, input) end',
+      doc = "(bufnr, input, name) -> { tab = { handle, url, title, current }?, node = { handle, role, name, url }?,"
+        .. " nodes = { { handle, role, name, url } }? } or nil, from this session's cached Buff state. name is the tool"
+        .. " the input belongs to; without it only input.target is read.",
+      source = 'return function(bufnr, input, name) return require("straps-buff.session").targets(bufnr, input, name) end',
     }, { scope = "global" })
     installed["fn.browser_targets"] = registry.get("fn.browser_targets")
   end
