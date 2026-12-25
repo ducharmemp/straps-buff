@@ -48,7 +48,7 @@ visible and you can watch the agent work.
 
 - Neovim 0.11 or 0.12 with LuaJIT.
 - Straps (https://github.com/ducharmemp/straps). The development pin is
-  revision `fba6f6a75e6eae9afa3d0ce17d28f42f8ea39251`.
+  revision `0704ecb53698debee302fe6fe0e3710ce46d6432`.
 - buff.nvim (https://github.com/ducharmemp/buff.nvim) revision
   `f1bdd8eb5930eade7de888ae3431eafd0ad126b7`, which provides Buff API v1.
 - Chromium or Chrome with its sandbox enabled.
