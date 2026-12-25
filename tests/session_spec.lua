@@ -357,7 +357,7 @@ it("reports the current page of a tab handle and the newest label of a node hand
   check(sessions.targets(buffer, { target = target }) == nil, "closed tab reported from a retained snapshot")
   check(sessions.targets(buffer, { target = { tab = handle } }) == nil, "closed tab reported")
   check(sessions.targets(buffer, { source = "x" }) == nil and sessions.targets(buffer, "x") == nil, "input without a target reported")
-  s.items[handle].created = 0
+  s.items[handle].created = -math.huge
   listed = { tabs = { { tab = tab, url = "https://bank.example/" } } }
   check(sessions.targets(buffer, { target = { tab = handle } }) == nil, "expired tab handle reported")
 end)
