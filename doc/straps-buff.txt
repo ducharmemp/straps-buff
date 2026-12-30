@@ -47,27 +47,21 @@ visible and you can watch the agent work.
 2. REQUIREMENTS          *straps-buff-dependencies* *straps-buff-requirements*
 
 - Neovim 0.11 or 0.12 with LuaJIT.
-- Straps (https://github.com/ducharmemp/straps). The development pin is
-  revision `0704ecb53698debee302fe6fe0e3710ce46d6432`.
+- Straps (https://github.com/ducharmemp/straps).
 - buff.nvim (https://github.com/ducharmemp/buff.nvim) revision
   `f1bdd8eb5930eade7de888ae3431eafd0ad126b7`, which provides Buff API v1.
 - Chromium or Chrome with its sandbox enabled.
 
-Linux development shells provide Chromium. On macOS, install Chrome
-separately; macOS runtime acceptance is pending. Linux runtime suites pass on
-Neovim 0.11.5 and 0.12.6 with sandboxed Chromium (CONTRIBUTING.md records
-which Straps and buff.nvim revisions); runtime acceptance on platforms other
-than `x86_64-linux` remains outstanding. Against a current Straps checkout,
-`tests/setup_spec.lua` fails with `tool.buff_operate: declare exactly one of
-capability or capability_resolver`. CONTRIBUTING.md in the repository records
-the current test status.
+CONTRIBUTING.md in the repository records the test status for each platform
+and Neovim version.
 
                                                                 *$BUFF_CHROME*
 buff.nvim picks the browser executable in this order: the `chrome` option of
 `require("buff").setup()`, the `BUFF_CHROME` environment variable, `chromium`,
 `chromium-browser` or `google-chrome` on `PATH`, then (on macOS) an installed
 Chromium or Chrome application. Set `chrome` or `BUFF_CHROME` to the
-executable path when none of the others finds it.
+executable path when none of the others finds it. buff.nvim's own help
+(`:help buff`) documents its settings.
 
 ==============================================================================
 3. INSTALLATION                      *straps-buff-setup* *straps-buff-install*
@@ -84,8 +78,7 @@ The `trynix` configuration starts the browser headless and adds no browser to
 `PATH`; Chromium or Chrome must already be installed.
 
 Install buff.nvim, Straps and straps-buff as separate plugins. The Nix package
-contains only straps-buff; `.deps` is excluded. Configure buff.nvim
-separately.
+contains only straps-buff. Configure buff.nvim separately.
 
 lazy.nvim:
 >lua
@@ -332,15 +325,20 @@ codes, and dialog answering. With those pins:
   a `--user-data-dir` argument, so the agent's pages carry none of your own
   browser's cookies or sign-ins.
 - The browser contacts Google services on its own when it starts, before
-  the agent opens a page. 25-second runs of Chromium with buff.nvim's
-  arguments (a new empty profile, `about:blank`), headed and with
-  `--headless=new`, each requested
+  the agent opens a page. One 30-second start of Chromium 156.0.8078.47
+  with buff.nvim's arguments and `--headless=new` (a new empty profile,
+  `about:blank`), recorded with `--log-net-log`, requested
   `http://clients2.google.com/time/1/current` (time, plain HTTP),
   `https://accounts.google.com/ListAccounts` (account),
   `https://update.googleapis.com/service/update2/json` (update),
+  `http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/...` (a component
+  download, plain HTTP),
+  `https://optimizationguide-pa.googleapis.com/v1:GetModels` (model list),
   `https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`
-  (spell-check dictionary), `https://www.google.com/` and
-  `https://www.google.com/async/folae`. Google Chrome was not measured.
+  (spell-check dictionary, redirected to another `gvt1.com` host),
+  `https://www.google.com/` and `https://www.google.com/async/folae`.
+  This run did not measure a headed start, another Chromium version or
+  Google Chrome.
 - Tool results (page text, evaluation results, logs) go into the session
   transcript and to the session's provider like any other tool result.
 - Page text, evaluation results and logs are untrusted and may contain
@@ -1024,7 +1022,7 @@ token, it says to list tabs with `buff_inspect kind=tabs`.
 buff_read                                  *tool.buff_read* *straps-buff-read*
 
 `buff_read` takes optional `tab`, `scope = "main" | "body"`, `offset`, `limit`
-(1–60000 bytes, default 8000), `find` (1–200 characters), `regex`, and
+(1–60000 bytes, default 8000), `find` (1–200 bytes), `regex`, and
 `context` (0–3 lines, default 0).
 
 With `find`, the response searches the text from `offset` and prints the
@@ -1301,8 +1299,6 @@ described in |straps-buff-screenshots|. Remote attachment, persistent
 profiles, additional browsers, cross-origin frame controls, password entry,
 and trusted keyboard input remain outside buff.nvim's supported contract. See
 DESIGN.md for the implementation boundary and CONTRIBUTING.md for verification
-commands. The contracts above have Linux runtime coverage recorded in
-CONTRIBUTING.md; acceptance on platforms other than `x86_64-linux` remains
-unverified.
+commands and the current test status.
 
 vim:tw=78:ts=8:noet:ft=help:norl:
