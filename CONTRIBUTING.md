@@ -57,7 +57,9 @@ nix flake check path:. --no-write-lock-file
 nix build path:.#default --no-link --no-write-lock-file
 ```
 
-The flake defines unit checks for both Neovim inputs, with isolated HOME and XDG directories. Each check runs specs in separate processes and excludes `tests/chromium_spec.lua`. These checks fail when no unit specs exist. They do not replace the real-browser development-shell suite.
+The flake defines unit checks for the default Neovim, Neovim 0.11 and Neovim nightly, with isolated HOME and XDG directories. Each check runs specs in separate processes and excludes `tests/chromium_spec.lua`. These checks fail when no unit specs exist. They do not replace the real-browser development-shell suite.
+
+The `unit-tests-nightly` check runs the same specs on the Neovim nightly that `flake.lock` pins, on every system that the flake supports. A weekly CI run uses the newest nightly.
 
 Run the fetched buff.nvim dependency's full per-file suite using the root shell's tools:
 

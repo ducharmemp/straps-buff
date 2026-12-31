@@ -2,6 +2,7 @@
   description = "Buff browser tools for Straps";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
+  inputs.neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay/28cce910aab26a7b01f25205c1407b577f724acc";
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
 
   inputs.buff = { url = "github:ducharmemp/buff.nvim/f1bdd8eb5930eade7de888ae3431eafd0ad126b7"; flake = false; };
@@ -10,11 +11,14 @@
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";
 
-  outputs = { self, nixpkgs, nixpkgs-0_11, buff, straps, nixvim }:
+  outputs = { self, nixpkgs, nixpkgs-0_11, buff, straps, nixvim, ... }@inputs:
     let
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      nightlyPackages = system: inputs.neovim-nightly-overlay.inputs.nixpkgs.legacyPackages.${system}.extend (_: _: {
+        neovim-unwrapped = inputs.neovim-nightly-overlay.packages.${system}.default;
+      });
       pluginFiles = lib.fileset.unions ([ ./README.md ./LICENSE ./doc ]
         ++ lib.optional (builtins.pathExists ./lua) ./lua
         ++ lib.optional (builtins.pathExists ./plugin) ./plugin);
@@ -127,7 +131,7 @@
         default = mkShell pkgs pkgs;
         nvim-0_11 = mkShell pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       });
-      checks = forAllSystems (pkgs: {
+      checks = lib.genAttrs systems (system: let pkgs = nixpkgs.legacyPackages.${system}; in {
         nixvim-startup =
           let editor = nixvim.legacyPackages.${pkgs.stdenv.hostPlatform.system}.makeNixvim {
             imports = [ buffFlake.nixvimModules.default strapsFlake.nixvimModules.default adapterModule ];
@@ -157,6 +161,8 @@
         '';
         unit-tests = mkCheck pkgs pkgs;
         unit-tests-0_11 = mkCheck pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+      } // lib.optionalAttrs (inputs.neovim-nightly-overlay.packages ? ${system}) {
+        unit-tests-nightly = mkCheck pkgs (nightlyPackages system);
       });
     };
 }

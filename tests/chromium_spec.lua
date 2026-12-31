@@ -139,7 +139,7 @@ local function evaluate(target, source)
 end
 
 local function fixture(name)
-  return vim.uri_from_fname(vim.fn.getcwd() .. "/tests/fixtures/" .. name)
+  return (type(vim.uri) == "table" and vim.uri.from_fname or vim.uri_from_fname)(vim.fn.getcwd() .. "/tests/fixtures/" .. name)
 end
 
 local function cleanup()
